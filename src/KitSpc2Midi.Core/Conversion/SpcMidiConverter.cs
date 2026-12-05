@@ -18,7 +18,16 @@ public sealed class ConversionOptions
     /// <summary>Write every tonal voice as this General MIDI program instead of the instrument found for each sample (0 = piano).</summary>
     public int? ForceProgram { get; init; }
     /// <summary>Library files that say what samples are. Null = no library, guesses only.</summary>
-    public InstrumentLibrary? Library { get; init; }
+    public InstrumentLibrary? Library { get => library; init => library = value; }
+    private InstrumentLibrary? library;
+
+    /// <summary>The same options with another library (a game's picks laid over the shared one).</summary>
+    public ConversionOptions WithLibrary(InstrumentLibrary? library)
+    {
+        var c = (ConversionOptions)MemberwiseClone();
+        c.library = library;
+        return c;
+    }
     /// <summary>
     /// Program for each sample (by SRCN) in place of its General MIDI instrument: for a MIDI that plays
     /// with the song's own SoundFont (<see cref="SongSoundFont"/>).

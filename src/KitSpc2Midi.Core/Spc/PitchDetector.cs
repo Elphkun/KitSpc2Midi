@@ -24,6 +24,66 @@ public static class PitchDetector
         return (key, Math.Clamp(1 - dip, 0, 1));
     }
 
+    /// <summary>
+    /// The pitch over the stretch of the sample the song's notes actually play, from
+    /// <paramref name="from"/> to <paramref name="to"/> (in samples, read as the DSP reads them:
+    /// past the end it goes round the loop). Short windows along the stretch, each looking for a
+    /// period near the one <paramref name="nearKey"/> gives (half to twice it, so no octave
+    /// jumps); the result is their median. Null when the stretch is too short or unclear, or
+    /// when its pitch doesn't glide steadily one way: a noisy attack (Chrono Trigger's flute in
+    /// ct-304) wobbles around the loop's pitch rather than drifting from another one.
+    /// </summary>
+    public static double? DetectStretch(BrrSample s, int from, int to, double nearKey)
+    {
+        var pcm = s.Pcm;
+        if (pcm.Length == 0) return null;
+        double period = Rate / (440 * Math.Pow(2, (nearKey - 69) / 12));
+        int maxLag = (int)Math.Ceiling(period * 1.5);
+        int minLag = Math.Max(MinLag, (int)Math.Floor(period / 1.5));
+        int w = Math.Max(256, (int)(period * 3));
+        if (maxLag > MaxLag || to - from < w + maxLag) return null;
+        int loopLen = s.Loops ? pcm.Length - s.LoopStart : 0;
+        double At(int p) => p < pcm.Length ? pcm[p] : loopLen > 0 ? pcm[s.LoopStart + (p - s.LoopStart) % loopLen] : 0;
+
+        var keys = new List<double>();
+        int hop = Math.Max(64, w / 4);
+        for (int start = from; start + w + maxLag <= to; start += hop)
+        {
+            var x = new double[w + maxLag + 2];
+            for (int i = 0; i < x.Length; i++) x[i] = At(start + i);
+            var (lag, dip) = Yin(x, w, minLag, maxLag);
+            if (lag <= 0 || dip > 0.3) continue;
+            keys.Add(69 + 12 * Math.Log2(Rate / lag / 440.0));
+        }
+        if (keys.Count < 3) return null;
+        if (Math.Abs(RankCorrelation(keys)) < 0.6) return null;
+        var sorted = keys.OrderBy(k => k).ToList();
+        return sorted[sorted.Count / 2];
+    }
+
+    /// <summary>Spearman's rank correlation between the order of the values and the values: ±1 for a steady glide.</summary>
+    private static double RankCorrelation(List<double> values)
+    {
+        int n = values.Count;
+        var rank = new double[n];
+        var order = Enumerable.Range(0, n).OrderBy(i => values[i]).ToArray();
+        for (int i = 0; i < n;)
+        {
+            int j = i;
+            while (j + 1 < n && values[order[j + 1]] == values[order[i]]) j++;
+            for (int k = i; k <= j; k++) rank[order[k]] = (i + j) / 2.0;
+            i = j + 1;
+        }
+        double mean = (n - 1) / 2.0, sxy = 0, sxx = 0, syy = 0;
+        for (int i = 0; i < n; i++)
+        {
+            sxy += (i - mean) * (rank[i] - mean);
+            sxx += (i - mean) * (i - mean);
+            syy += (rank[i] - mean) * (rank[i] - mean);
+        }
+        return sxx == 0 || syy == 0 ? 0 : sxy / Math.Sqrt(sxx * syy);
+    }
+
     /// <summary>The steady part of the sample, long enough for the longest lag.</summary>
     private static double[]? AnalysisSignal(BrrSample s)
     {
@@ -58,11 +118,12 @@ public static class PitchDetector
     }
 
     /// <summary>The best period in samples (with parabolic refinement) and its normalised difference (0 = perfect).</summary>
-    private static (double Lag, double Dip) Yin(double[] x)
+    private static (double Lag, double Dip) Yin(double[] x) =>
+        Yin(x, Math.Min(Window, x.Length / 2), MinLag, Math.Min(MaxLag, x.Length - Math.Min(Window, x.Length / 2) - 1));
+
+    private static (double Lag, double Dip) Yin(double[] x, int w, int minLag, int maxLag)
     {
-        int w = Math.Min(Window, x.Length / 2);
-        int maxLag = Math.Min(MaxLag, x.Length - w - 1);
-        if (maxLag <= MinLag) return (0, 1);
+        if (maxLag <= minLag) return (0, 1);
         var d = new double[maxLag + 2];
         for (int tau = 1; tau <= maxLag + 1; tau++)
         {
@@ -85,7 +146,7 @@ public static class PitchDetector
         }
 
         int best = -1;
-        for (int tau = MinLag; tau <= maxLag; tau++)
+        for (int tau = minLag; tau <= maxLag; tau++)
         {
             if (cmnd[tau] < Threshold)
             {
@@ -97,8 +158,8 @@ public static class PitchDetector
         if (best < 0)
         {
             // No clear dip: take the deepest one, and let the clarity say how much to trust it.
-            best = MinLag;
-            for (int tau = MinLag; tau <= maxLag; tau++) if (cmnd[tau] < cmnd[best]) best = tau;
+            best = minLag;
+            for (int tau = minLag; tau <= maxLag; tau++) if (cmnd[tau] < cmnd[best]) best = tau;
         }
 
         double lag = best;

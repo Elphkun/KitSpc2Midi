@@ -51,6 +51,19 @@ public sealed class InstrumentLibrary
 
     public LibraryEntry? Find(string hash) => _entries.GetValueOrDefault(hash);
 
+    /// <summary>A separate copy, so entries laid over it (a game's picks) leave this one alone.</summary>
+    public InstrumentLibrary Copy()
+    {
+        var lib = new InstrumentLibrary();
+        foreach (var e in _entries.Values)
+            lib._entries[e.Hash] = new LibraryEntry
+            {
+                Hash = e.Hash, Name = e.Name, Program = e.Program, Transpose = e.Transpose, DrumKey = e.DrumKey, Tonal = e.Tonal, Source = e.Source,
+            };
+        lib.LoadedFiles.AddRange(LoadedFiles);
+        return lib;
+    }
+
     public void Add(LibraryEntry e)
     {
         if (string.IsNullOrWhiteSpace(e.Hash)) return;
