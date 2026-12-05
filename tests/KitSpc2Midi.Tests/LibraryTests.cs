@@ -231,4 +231,31 @@ public class LibraryTests
         // No notes are lost by pulling them onto the beat.
         Assert.True(nLoose >= nExact * 0.95, $"notes {nExact} -> {nLoose}");
     }
+
+    [Fact]
+    public void BalrogLeadIsWholeAndLevelWithTheBand()
+    {
+        // Super Street Fighter II, "Balrog". The driver sets the lead's sample and pitch 10-15 ms
+        // before each key-on; that set-up used to come out as a 3 ms note, written as a grace
+        // note before nearly every note of the lead. The lead is a single-cycle wave played with
+        // vibrato (a synth lead, not an organ), quieter on the chip than the piano chords.
+        if (AnalyzeTrack("ssf2.rsn", "ssf2-09", DetailLevel.Detailed) is not { } a) return;
+        for (int v = 0; v < 8; v++)
+        {
+            var notes = a.Song.Voices.First(x => x.Voice == v).Notes.Count;
+            int keyOns = a.Song.Log.KeyOns[v].Count;
+            if (v is 0 or 5) Assert.InRange(notes, keyOns - 10, keyOns * 1.1);
+        }
+        var lead = a.Sheet.Parts.Single(p => p.Name.StartsWith("Voice 6"));
+        Assert.Equal(81, lead.Program);
+        Assert.True(lead.Notes.Count(n => n.Grace.Count > 0) <= 2, "grace notes in the lead");
+        // Every part is written at one level: the lead is no longer p under an f piano.
+        var piano = a.Sheet.Parts.Single(p => p.Name.StartsWith("Voice 3"));
+        Assert.True(lead.Notes.Average(n => n.Volume) >= piano.Notes.Average(n => n.Volume) - 1);
+
+        // Voice 1 plays the lead again about 60 ms later, a driver tick early or late: an echo.
+        var b = AnalyzeTrack("ssf2.rsn", "ssf2-09", DetailLevel.Balanced)!;
+        Assert.Contains(b.Arrangement.Dropped, d => d.StartsWith("Voice 1 echoes Voice 6"));
+        Assert.True(b.Sheet.Grid.Fit >= 0.95, $"grid fit {b.Sheet.Grid.Fit:P0}");
+    }
 }

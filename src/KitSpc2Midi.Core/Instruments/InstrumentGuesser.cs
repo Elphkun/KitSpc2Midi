@@ -121,6 +121,8 @@ public static class InstrumentGuesser
         if (organ && pure) return Tonal(19, "sustained, pure, steady single-cycle wave: organ-like");
         if (pure) return Tonal(73, "sustained, nearly pure tone");
         if (hollow) return Tonal(median >= 72 ? 80 : 71, "sustained, hollow (odd harmonics)");
+        // An organ doesn't sing with vibrato; a synthesizer lead does (Super Street Fighter II's "Balrog").
+        if (singleCycle && held && f.Vibrato >= 0.5) return Tonal(81, "sustained single-cycle wave with vibrato: synth lead");
         if (singleCycle && held) return Tonal(16, "sustained single-cycle wave with harmonics: drawbar organ");
         if (bright) return Tonal(median >= 66 ? 56 : 61, "sustained, bright");
         if (longLoop) return Tonal(48, "sustained, long moving loop: ensemble");

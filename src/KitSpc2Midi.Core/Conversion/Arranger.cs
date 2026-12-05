@@ -33,6 +33,8 @@ public static class Arranger
 {
     /// <summary>Two notes start together if within this many seconds.</summary>
     private const double TogetherSeconds = 0.012;
+    /// <summary>How far an echoed note may sit from where the delay puts it.</summary>
+    private const double EchoJitterSeconds = 0.025;
 
     public static (SongNotes Notes, ArrangeReport Report) Arrange(SpcSong song, SongNotes notes, ArrangeOptions o)
     {
@@ -138,15 +140,15 @@ public static class Arranger
     }
 
     /// <summary>Share of <paramref name="a"/>'s notes that <paramref name="b"/> also plays, <paramref name="delay"/> seconds earlier.</summary>
-    private static double Copies(List<ExtractedNote> a, List<ExtractedNote> b, double delay, bool octaveOk)
+    private static double Copies(List<ExtractedNote> a, List<ExtractedNote> b, double delay, bool octaveOk, double together = TogetherSeconds)
     {
         if (a.Count == 0) return 0;
         int hit = 0, j = 0;
         foreach (var n in a)
         {
             double t = n.Start - delay;
-            while (j < b.Count && b[j].Start < t - TogetherSeconds) j++;
-            for (int k = j; k < b.Count && b[k].Start <= t + TogetherSeconds; k++)
+            while (j < b.Count && b[j].Start < t - together) j++;
+            for (int k = j; k < b.Count && b[k].Start <= t + together; k++)
             {
                 int diff = n.Key - b[k].Key;
                 if (diff == 0 || (octaveOk && diff % 12 == 0)) { hit++; break; }
@@ -173,7 +175,9 @@ public static class Arranger
         }
         if (votes.Count == 0) return null;
         double delay = votes.MaxBy(kv => kv.Value).Key / 1000.0;
-        return Copies(a, b, delay, octaveOk: false) >= 0.85 ? delay : null;
+        // The copy lands a driver tick early or late now and then (Super Street Fighter II's
+        // "Balrog" echoes its lead 64 ms later, give or take 15 ms).
+        return Copies(a, b, delay, octaveOk: false, together: EchoJitterSeconds) >= 0.85 ? delay : null;
     }
 
     /// <summary>Share of notes in the busier of two voices that start together with a note in the other.</summary>
