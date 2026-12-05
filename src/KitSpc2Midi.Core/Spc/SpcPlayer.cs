@@ -105,14 +105,21 @@ public static class SpcPlayer
     }
 
     /// <summary>Write the DSP output as a 16-bit stereo 32 kHz WAV file.</summary>
-    public static void WriteWav(string path, short[] audio)
+    public static void WriteWav(string path, short[] audio) => File.WriteAllBytes(path, ToWav(audio));
+
+    /// <summary>The DSP output as the bytes of a 16-bit stereo 32 kHz WAV file.</summary>
+    public static byte[] ToWav(short[] audio)
     {
-        using var w = new BinaryWriter(File.Create(path));
-        int bytes = audio.Length * 2;
-        w.Write("RIFF"u8); w.Write(36 + bytes); w.Write("WAVE"u8);
-        w.Write("fmt "u8); w.Write(16); w.Write((short)1); w.Write((short)2);
-        w.Write(Apu.SampleRate); w.Write(Apu.SampleRate * 4); w.Write((short)4); w.Write((short)16);
-        w.Write("data"u8); w.Write(bytes);
-        foreach (var s in audio) w.Write(s);
+        var ms = new MemoryStream(44 + audio.Length * 2);
+        using (var w = new BinaryWriter(ms, System.Text.Encoding.ASCII, leaveOpen: true))
+        {
+            int bytes = audio.Length * 2;
+            w.Write("RIFF"u8); w.Write(36 + bytes); w.Write("WAVE"u8);
+            w.Write("fmt "u8); w.Write(16); w.Write((short)1); w.Write((short)2);
+            w.Write(Apu.SampleRate); w.Write(Apu.SampleRate * 4); w.Write((short)4); w.Write((short)16);
+            w.Write("data"u8); w.Write(bytes);
+            foreach (var x in audio) w.Write(x);
+        }
+        return ms.ToArray();
     }
 }

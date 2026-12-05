@@ -25,12 +25,86 @@ public static class MusicXmlWriter
     };
 
     // General MIDI program (0-based) -> instrument name and MusicXML standard sound id.
-    private static (string name, string sound) TonalSound(int program) => program switch
+    private static (string name, string sound) TonalSound(int program) => (Instruments.GeneralMidi.ProgramName(program), program switch
     {
-        >= 32 and <= 39 => ("Bass Synthesizer", "pluck.bass.synth"),
-        81 => ("Saw Synthesizer", "synth.tone.sawtooth"),
-        _ => ("Square Synthesizer", "synth.tone.square"),
-    };
+        0 or 1 or 3 => "keyboard.piano",
+        2 or 4 or 5 => "keyboard.piano.electric",
+        6 => "keyboard.harpsichord",
+        7 => "keyboard.clavichord",
+        8 => "pitched-percussion.celesta",
+        9 => "pitched-percussion.glockenspiel",
+        10 => "pitched-percussion.music-box",
+        11 => "pitched-percussion.vibraphone",
+        12 => "pitched-percussion.marimba",
+        13 => "pitched-percussion.xylophone",
+        14 => "pitched-percussion.tubular-bells",
+        15 => "strings.dulcimer.hammered",
+        16 => "keyboard.organ.drawbar",
+        17 => "keyboard.organ.percussive",
+        18 => "keyboard.organ.rotary",
+        19 => "keyboard.organ.pipe",
+        20 => "keyboard.organ.reed",
+        21 or 23 => "keyboard.accordion",
+        22 => "wind.reed.harmonica",
+        24 => "pluck.guitar.nylon-string",
+        25 => "pluck.guitar.steel-string",
+        >= 26 and <= 31 => "pluck.guitar.electric",
+        32 => "pluck.bass.acoustic",
+        33 or 34 or 36 or 37 => "pluck.bass.electric",
+        35 => "pluck.bass.fretless",
+        38 or 39 => "pluck.bass.synth",
+        40 => "strings.violin",
+        41 => "strings.viola",
+        42 => "strings.cello",
+        43 => "strings.contrabass",
+        44 or 48 or 49 => "strings.group",
+        45 => "strings.group",
+        46 => "pluck.harp",
+        47 => "drum.timpani",
+        50 or 51 => "strings.group.synth",
+        52 => "voice.aa",
+        53 => "voice.oo",
+        54 => "voice.synth",
+        55 => "brass.group",
+        56 or 59 => "brass.trumpet",
+        57 => "brass.trombone",
+        58 => "brass.tuba",
+        60 => "brass.french-horn",
+        61 => "brass.group",
+        62 or 63 => "brass.group.synth",
+        64 => "wind.reed.saxophone.soprano",
+        65 => "wind.reed.saxophone.alto",
+        66 => "wind.reed.saxophone.tenor",
+        67 => "wind.reed.saxophone.baritone",
+        68 => "wind.reed.oboe",
+        69 => "wind.reed.english-horn",
+        70 => "wind.reed.bassoon",
+        71 => "wind.reed.clarinet",
+        72 => "wind.flutes.flute.piccolo",
+        73 => "wind.flutes.flute",
+        74 => "wind.flutes.recorder",
+        75 => "wind.flutes.panpipes",
+        76 => "wind.flutes.blown-bottle",
+        77 => "wind.flutes.shakuhachi",
+        78 => "wind.flutes.whistle",
+        79 => "wind.flutes.ocarina",
+        80 => "synth.tone.square",
+        81 => "synth.tone.sawtooth",
+        >= 82 and <= 87 => "synth.tone",
+        >= 88 and <= 95 => "synth.pad",
+        >= 96 and <= 103 => "synth.effects",
+        104 => "pluck.sitar",
+        105 => "pluck.banjo",
+        106 => "pluck.shamisen",
+        107 => "pluck.koto",
+        108 => "pitched-percussion.kalimba",
+        109 => "wind.pipes.bagpipes",
+        110 => "strings.fiddle",
+        111 => "wind.reed.shenai",
+        112 => "pitched-percussion.bell",
+        114 => "metal.steel-drums",
+        _ => "synth.effects",
+    });
 
     /// <param name="only">Write just this part (a part file), numbered by the same bars as the full score.</param>
     public static void Write(QSong song, string path, NotationOptions? options = null, QPart? only = null)
@@ -373,9 +447,12 @@ public static class MusicXmlWriter
 
         // If even the better clef leaves many notes far off the staff, use two staves.
         double total = part.Notes.Sum(Weight);
-        if (allowGrand && total > 0 && Far(lo, hi) / total > 0.2) return StaffMode.Grand;
-
         var keys = part.Notes.SelectMany(n => n.Keys).OrderBy(k => k).ToList();
+        // A part that stays on one side of middle C gains nothing from a second staff: a deep
+        // bass line just has ledger lines below the bass staff (or reads an octave up).
+        bool oneSide = keys[^1] <= 62 || keys[0] >= 58;
+        if (allowGrand && !oneSide && total > 0 && Far(lo, hi) / total > 0.2) return StaffMode.Grand;
+        if (keys[^1] <= 62 && keys[keys.Count / 2] < 36) return StaffMode.Bass8vb;
         if (treble <= bass && keys[keys.Count / 2] >= 84) return StaffMode.Treble8va;
         return treble <= bass ? StaffMode.Treble : StaffMode.Bass;
     }

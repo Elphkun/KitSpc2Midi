@@ -16,7 +16,7 @@ public static class RepeatMarks
         if (loop.Kind == LoopKind.Ends)
         {
             int lastEnd = q.Parts.SelectMany(p => p.Notes).Select(n => n.End).DefaultIfEmpty(0).Max();
-            int endU = g.Quantize(loop.EndSeconds);
+            int endU = q.UnitAt(loop.EndSeconds);
             q.EndUnit = Math.Min(lastEnd, endU + g.StepAt(endU));
             q.FinalBarline = true;
             Cut(q, q.EndUnit.Value);
@@ -24,8 +24,8 @@ public static class RepeatMarks
         }
         if (loop.Kind != LoopKind.Loops) return;
 
-        int startU = g.Quantize(loop.StartSeconds);
-        int loopUnits = g.Quantize(loop.StartSeconds + loop.LengthSeconds) - startU;
+        int startU = q.UnitAt(loop.StartSeconds);
+        int loopUnits = q.UnitAt(loop.StartSeconds + loop.LengthSeconds) - startU;
         if (loopUnits <= 0) return;
 
         // The music repeats from startU on, so any stretch of loopUnits after it is one pass.

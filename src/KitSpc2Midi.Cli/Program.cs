@@ -1,6 +1,7 @@
 using System.Globalization;
 using KitSpc2Midi.Core.Conversion;
 using KitSpc2Midi.Core.Instruments;
+using KitSpc2Midi.Core.Notation;
 using KitSpc2Midi.Core.SoundFont;
 using KitSpc2Midi.Core.Spc;
 
@@ -12,7 +13,24 @@ using KitSpc2Midi.Core.Spc;
 //     drum samples moved to a drum track. --piano writes every voice as piano; --keep-drums
 //     leaves drum samples in their voices as notes. --soundfont also writes "<name>.sf2" with the
 //     song's own samples and "<name> (snes).mid" that plays with it.
-//     Plays for the length in the file's tags (or 120 s) unless --seconds is given.
+//     By default convert finds where the song loops: the MIDI is the intro plus the loop twice
+//     (--loops N to change), the score is one pass with repeat signs. --seconds S turns this off
+//     and plays a fixed length instead.
+//   Sheet music (add --sheet): also writes "<name>.musicxml" and "<name> (quantized).mid".
+//     --detail readable|balanced|detailed  where to land between reading and fidelity (default balanced):
+//                                          readable  = voices merged into instrument parts, doublings and
+//                                                      echoes left out, arpeggios as the note they land on,
+//                                                      no grace notes or slide marks;
+//                                          balanced  = the same parts, with grace notes, slides, arpeggio chords;
+//                                          detailed  = every voice its own part, every ornament written out.
+//     --keep-voices / --keep-doubles / --keep-echoes / --no-chords   adjust the part merging (custom)
+//     --meter N/D, --grid F, --units-per-beat N, --bar-offset N      force the time signature or grid
+//                                          (F in 1/60 s steps, as KitsuNeSF2Midi)
+//     --no-triplets, --no-swing, --no-realign, --arpeggios chord|last
+//     --staff auto|single, --part-staff "Name=mode", --split-at C4, --strict-split
+//     --exclude "Part,Part"                leave parts out of the score
+//     --part-files                         also write each part as its own "<name> - <part>.musicxml"
+//     --min-seconds N                      skip songs shorter than N seconds before they repeat or stop
 //   spc2midi info    <file.spc>                        tags, and each sample: pitch, instrument, fingerprint
 //   spc2midi library <file.spc|folder> [--out file.json]
 //     Writes a starter library file listing every sample used, with the guessed instrument
@@ -35,6 +53,15 @@ string? outPath = null;
 int? voiceArg = null;
 bool bend = true, expression = true, snap = true, piano = false, keepDrums = false, soundfont = false;
 var libraryPaths = new List<string>();
+bool sheet = false, triplets = true, swing = true, realign = true, partFiles = false, strictSplit = false;
+bool? keepDoubles = null, keepEchoes = null, chords = null, keepVoices = null;
+string detail = "balanced", arpeggios = "", staffArg = "auto";
+double? gridFrames = null;
+int? unitsPerBeat = null, beatsPerBar = null, barOffset = null;
+int beatType = 4, loops = 2, splitAt = 60;
+double minSeconds = 0;
+var sheetExclude = new List<string>();
+var partStaves = new Dictionary<string, StaffMode>(StringComparer.OrdinalIgnoreCase);
 for (int i = 2; i < args.Length; i++)
 {
     switch (args[i])
@@ -49,6 +76,45 @@ for (int i = 2; i < args.Length; i++)
         case "--keep-drums": keepDrums = true; break;
         case "--soundfont": soundfont = true; break;
         case "--library": libraryPaths.Add(args[++i]); break;
+        case "--sheet": sheet = true; break;
+        case "--detail": detail = args[++i].ToLowerInvariant(); break;
+        case "--keep-doubles": keepDoubles = true; break;
+        case "--keep-echoes": keepEchoes = true; break;
+        case "--no-chords": chords = false; break;
+        case "--keep-voices": keepVoices = true; break;
+        case "--loops": loops = Math.Clamp(int.Parse(args[++i], CultureInfo.InvariantCulture), 1, 16); break;
+        case "--no-triplets": triplets = false; break;
+        case "--no-swing": swing = false; break;
+        case "--no-realign": realign = false; break;
+        case "--grid": gridFrames = double.Parse(args[++i], CultureInfo.InvariantCulture); break;
+        case "--units-per-beat": unitsPerBeat = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
+        case "--bar-offset": barOffset = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
+        case "--meter":
+            {
+                var m = args[++i].Split('/');
+                beatsPerBar = int.Parse(m[0], CultureInfo.InvariantCulture);
+                beatType = m.Length > 1 ? int.Parse(m[1], CultureInfo.InvariantCulture) : 4;
+                if (beatType is not (4 or 8)) { Console.Error.WriteLine("--meter: the bottom number must be 4 or 8"); return 1; }
+                break;
+            }
+        case "--arpeggios": arpeggios = args[++i].ToLowerInvariant(); break;
+        case "--staff": staffArg = args[++i].ToLowerInvariant(); break;
+        case "--part-staff":
+            {
+                var kv = args[++i].Split('=', 2);
+                if (kv.Length != 2 || SpcSongExporter.ParseStaff(kv[1]) is not { } mode)
+                { Console.Error.WriteLine("--part-staff: use \"Name=mode\", mode one of auto, treble, treble8va, bass, bass8vb, grand"); return 1; }
+                partStaves[kv[0].Trim()] = mode;
+                break;
+            }
+        case "--split-at":
+            if (SpcSongExporter.ParseKey(args[++i]) is not { } splitKey) { Console.Error.WriteLine("--split-at: use a note like C4 or Bb3, or a MIDI key"); return 1; }
+            splitAt = splitKey;
+            break;
+        case "--strict-split": strictSplit = true; break;
+        case "--exclude": sheetExclude.AddRange(args[++i].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); break;
+        case "--part-files": partFiles = true; break;
+        case "--min-seconds": minSeconds = double.Parse(args[++i], CultureInfo.InvariantCulture); break;
         default: Console.Error.WriteLine($"Unknown option {args[i]}"); return 1;
     }
 }
@@ -177,25 +243,79 @@ catch (Exception e) when (e is IOException or InvalidDataException or Unauthoriz
     return 1;
 }
 
+ExportSettings Settings()
+{
+    var level = detail switch { "readable" => DetailLevel.Readable, "detailed" => DetailLevel.Detailed, _ => DetailLevel.Balanced };
+    var st = new ExportSettings
+    {
+        Seconds = secondsArg ?? 120,
+        DetectLoop = secondsArg == null,
+        MidiLoops = loops,
+        Midi = options,
+        WriteMusicXml = sheet,
+        WriteQuantizedMidi = sheet,
+        WritePartFiles = sheet && partFiles,
+        WriteSoundFont = soundfont,
+        MinSeconds = minSeconds,
+        Sheet = new Quantizer.Options
+        {
+            UnitFrames = gridFrames, UnitsPerQuarter = unitsPerBeat, BeatsPerBar = beatsPerBar, BeatType = beatType,
+            BarPhase = barOffset, Triplets = triplets, Swing = swing, Slips = false, Realign = realign,
+        },
+    };
+    st.ApplyDetail(level);
+    if (arpeggios != "") st.Sheet = new Quantizer.Options
+    {
+        UnitFrames = st.Sheet.UnitFrames, UnitsPerQuarter = st.Sheet.UnitsPerQuarter, BeatsPerBar = st.Sheet.BeatsPerBar, BeatType = st.Sheet.BeatType,
+        BarPhase = st.Sheet.BarPhase, Triplets = st.Sheet.Triplets, Swing = st.Sheet.Swing, Slips = false, Realign = st.Sheet.Realign, Trills = st.Sheet.Trills,
+        Arpeggios = arpeggios == "last" ? ArpeggioStyle.LastNote : ArpeggioStyle.Chord,
+    };
+    if (keepVoices == true) { st.Arrange.MergeChords = false; st.Arrange.DropDoubles = false; st.Arrange.DropEchoes = false; st.Arrange.NameByInstrument = false; }
+    if (keepDoubles == true) st.Arrange.DropDoubles = false;
+    if (keepEchoes == true) st.Arrange.DropEchoes = false;
+    if (chords == false) st.Arrange.MergeChords = false;
+    st.Notation.AutoGrandStaff = staffArg != "single";
+    st.Notation.GrandStaffSplit = splitAt;
+    if (strictSplit) st.Notation.GrandStaffBand = 0;
+    foreach (var (name, mode) in partStaves) st.Staves[name] = mode;
+    foreach (var name in sheetExclude) st.SheetExclude.Add(name);
+    return st;
+}
+
 void Convert(string file, bool batch)
 {
     var spc = SpcFile.Load(file);
-    double seconds = SecondsFor(spc);
-    var conv = new SpcMidiConverter(options);
-    var song = conv.ExtractNotes(SpcPlayer.Play(spc, seconds));
+    var settings = Settings();
     string name = Path.GetFileNameWithoutExtension(file);
     string target = outPath == null ? Path.ChangeExtension(file, ".mid")
         : batch || Directory.Exists(outPath) ? Path.Combine(outPath, name + ".mid") : outPath;
     if (batch && outPath != null) Directory.CreateDirectory(outPath);
-    var results = conv.Convert(song, spc.Title.Length > 0 ? spc.Title : name, target);
-    Console.WriteLine($"{name}: {seconds:F0} s -> {target}");
-    foreach (var r in results) Console.WriteLine($"  {r.Name,-18} {r.NoteCount,5} notes");
-    if (soundfont)
+    string stem = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(target))!, Path.GetFileNameWithoutExtension(target));
+
+    var a = SpcSongExporter.Analyze(spc, settings);
+    if (SpcSongExporter.IsShort(a.Loop, settings.MinSeconds))
     {
-        string stem = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(target))!, Path.GetFileNameWithoutExtension(target));
-        var (presets, drums) = SongSoundFont.Write(song, spc.Title.Length > 0 ? spc.Title : name, stem + ".sf2", stem + " (snes).mid", options);
-        Console.WriteLine($"  SoundFont: {presets} instruments, {drums} drums -> {stem}.sf2 + \"{Path.GetFileName(stem)} (snes).mid\"");
+        Console.WriteLine($"{name}: skipped, {SpcSongExporter.UniqueSeconds(a.Loop):F1} s before it {(a.Loop.Kind == LoopKind.Ends ? "stops" : "repeats")}");
+        return;
     }
+    var files = SpcSongExporter.Export(a, stem, settings);
+    Console.WriteLine($"{name}: {SpcSongExporter.Title(spc, name)} ({a.Loop}, MIDI {a.MidiEnd:F0} s)");
+    foreach (var c in a.Notes.Tonal.Where(c => c.Notes.Count > 0))
+        Console.WriteLine($"  {c.Name,-10} {GeneralMidi.ProgramName(c.Program),-24} {c.Notes.Count(n => n.Start < a.MidiEnd),5} notes");
+    foreach (var d in a.Notes.Drums.Where(d => d.Hits.Count > 0))
+        Console.WriteLine($"  {d.Name,-10} {d.DistinctSounds + " sounds",-24} {d.Hits.Count(h => h.Start < a.MidiEnd),5} hits");
+    if (sheet)
+    {
+        var q = a.Sheet;
+        var g = q.Grid;
+        string tempo = SpcSongExporter.TempoChanges(q) ?? $"{g.BeatBpm:F0}";
+        Console.WriteLine($"  Score: {g.Meter}, {tempo} BPM, {SpcSongExporter.KeyName(q.KeyFifths, q.KeyIsMinor)}, grid fit {g.Fit:P0}, {q.OffGridNotes} notes off the grid");
+        if (q.Shifts.Count > 0) Console.WriteLine($"    kept the beat across {q.Shifts.Count} spot(s) where the song slips off it (notes held a step long or short)");
+        foreach (var x in a.Arrangement.Dropped) Console.WriteLine($"    left out: {x}");
+        foreach (var x in a.Arrangement.Merged) Console.WriteLine($"    merged: {x}");
+        Console.WriteLine($"    parts: {string.Join(", ", q.Parts.Select(p => p.Name))}");
+    }
+    foreach (var f in files) Console.WriteLine($"  -> {f}");
 }
 
 static string NoteName(double key)
