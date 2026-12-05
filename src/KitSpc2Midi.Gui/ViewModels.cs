@@ -61,7 +61,19 @@ public sealed class PartRow : Observable
 {
     private int _staff;
     private string _info = "";
+    private bool _melody;
+    internal bool Syncing;
     public required string Name { get; init; }
+    /// <summary>The arranger's name for the part (what a melody pick is saved as).</summary>
+    public required string SourceName { get; init; }
+    public MainViewModel? Owner { get; init; }
+    /// <summary>The part leading the score. Ticking another part picks it for this song (saved for the game).</summary>
+    public bool IsMelody
+    {
+        get => _melody;
+        set { if (Set(ref _melody, value) && !Syncing) Owner?.PickMelody(this, value); }
+    }
+    public bool CanBeMelody => !IsDrums;
     public required bool IsDrums { get; init; }
     public required IBrush Color { get; init; }
     /// <summary>Index into <see cref="StaffChoices"/>; same order as <see cref="StaffMode"/>.</summary>
@@ -69,6 +81,30 @@ public sealed class PartRow : Observable
     public bool CanChooseStaff => !IsDrums;
     public string Info { get => _info; set => Set(ref _info, value); }
     public static string[] StaffChoices { get; } = { "Auto", "Treble", "Treble 8va", "Bass", "Grand staff", "Bass 8vb" };
+}
+
+/// <summary>
+/// One sample the song plays as notes, and the instrument it's written as. Picking one saves it
+/// for the whole game (by the sample's fingerprint), so every song using the sample follows.
+/// </summary>
+public sealed class SampleRow : Observable
+{
+    private int _choice;
+    internal bool Syncing;
+    public required int Index { get; init; }
+    public required string Hash { get; init; }
+    public required string Label { get; init; }
+    public required MainViewModel Owner { get; init; }
+    /// <summary>"Automatic (...)", then the 128 General MIDI programs.</summary>
+    public required List<string> Choices { get; init; }
+    /// <summary>0 = automatic, else program + 1.</summary>
+    public int Choice
+    {
+        get => _choice;
+        set { if (Set(ref _choice, Math.Max(0, value)) && !Syncing) Owner.PickInstrument(this); }
+    }
+    public static List<string> ChoicesWith(string automatic) =>
+        new[] { $"Automatic ({automatic})" }.Concat(Enumerable.Range(0, 128).Select(p => $"{p} {GeneralMidi.ProgramName(p)}")).ToList();
 }
 
 /// <summary>A grid step the user can try with one click.</summary>
@@ -97,6 +133,12 @@ public sealed class MainViewModel : Observable
     private int _timing;
     private double _dynamics = 9;
     private bool _applyingPreset;
+    private bool _leadMelody = true;
+
+    // Hand-picked instruments and melody for the selected song's game (see GameChoices).
+    private GameChoices _game = new();
+    private bool _reextract;
+    private readonly InstrumentLibrary? _library = LoadLibrary();
 
     private bool _autoGrid = true;
     private decimal _gridFrames = 6;
@@ -140,6 +182,62 @@ public sealed class MainViewModel : Observable
     public ObservableCollection<SongItem> Songs { get; } = new();
     public ObservableCollection<VoiceRow> Voices { get; } = new();
     public ObservableCollection<PartRow> Parts { get; } = new();
+    public ObservableCollection<SampleRow> Samples { get; } = new();
+    public bool HasSamples => Samples.Count > 0;
+
+    private static InstrumentLibrary? LoadLibrary()
+    {
+        try { return InstrumentLibrary.LoadDefault(); }
+        catch (Exception) { return null; }   // a broken library file shouldn't stop the app
+    }
+
+    /// <summary>Lead the score with the melody: first, named "Melody", f over an mp band.</summary>
+    public bool LeadWithMelody { get => _leadMelody; set { if (Set(ref _leadMelody, value)) Schedule(); } }
+    /// <summary>Where the selected song's picks are kept.</summary>
+    public string GameFileText => SelectedSong == null ? "" :
+        GameChoices.Locate(SelectedSong.Source) is string p ? "Saved for the game in " + p
+        : "Picks are saved for the whole game in " + GameChoices.PathBeside(SelectedSong.Source);
+
+    /// <summary>Use (or stop using) a part as the song's melody, and save the choice for the game.</summary>
+    public void PickMelody(PartRow row, bool on)
+    {
+        if (SelectedSong == null) return;
+        string song = SelectedSong.FileName;
+        bool picked = _game.MelodyOf(song) != null;
+        // Ticking a part picks it. Unticking a picked melody goes back to finding it; unticking
+        // the one found means no melody at all (saved as an empty name).
+        _game.SetMelody(song, on ? row.SourceName : picked && _game.MelodyOf(song) != "" ? null : "");
+        SaveGame();
+        Schedule();
+    }
+
+    /// <summary>Write a sample's instrument (or automatic) to the game file and redo the notes.</summary>
+    public void PickInstrument(SampleRow row)
+    {
+        if (SelectedSong == null) return;
+        _game.SetProgram(row.Hash, row.Choice == 0 ? null : row.Choice - 1, $"{SelectedSong.FileName} (sample {row.Index:X2})");
+        SaveGame();
+        _reextract = true;
+        Schedule();
+    }
+
+    private void SaveGame()
+    {
+        if (SelectedSong == null) return;
+        try { Status = "Saved to " + _game.Save(SelectedSong.Source); }
+        catch (Exception e) { Status = "Couldn't save the picks: " + e.Message; }
+        OnPropertyChanged(nameof(GameFileText));
+    }
+
+    private static GameChoices LoadGame(SpcSource source)
+    {
+        try { return GameChoices.LoadFor(source); }
+        catch (Exception) { return new GameChoices(); }
+    }
+
+    /// <summary>The settings for one song: its game's picks laid over the shared ones.</summary>
+    private static ExportSettings ForSong(ExportSettings s, SpcSource source, GameChoices? game = null) =>
+        (game ?? LoadGame(source)).For(s, source.Name);
 
     public string Folder { get => _folder; private set => Set(ref _folder, value); }
     public string Info { get => _info; private set => Set(ref _info, value); }
@@ -326,7 +424,7 @@ public sealed class MainViewModel : Observable
         if (sources.Count == 0) { Status = $"No SPC songs in {folder}."; return; }
         Folder = folder;
         _cached = null; _cachedKey = null;
-        Voices.Clear(); Parts.Clear();
+        Voices.Clear(); Parts.Clear(); Samples.Clear();
         Songs.Clear();
         foreach (var src in sources)
         {
@@ -350,6 +448,8 @@ public sealed class MainViewModel : Observable
     private void LoadSelected()
     {
         _spc = null;
+        _game = SelectedSong == null ? new GameChoices() : LoadGame(SelectedSong.Source);
+        OnPropertyChanged(nameof(GameFileText));
         if (SelectedSong == null) return;
         try
         {
@@ -382,6 +482,7 @@ public sealed class MainViewModel : Observable
                 PitchBend = PitchBend,
                 Expression = Expression,
                 KeepDrumsInVoices = KeepDrumsInVoices,
+                Library = _library,
                 ExcludeChannels = Voices.Where(c => !c.InMidi).Select(c => c.Name).ToHashSet(),
                 Extraction = new ExtractionOptions { SnapTuning = SnapTuning },
             },
@@ -416,6 +517,7 @@ public sealed class MainViewModel : Observable
             WriteQuantizedMidi = WriteQuantizedMidi && WriteMusicXml,
             WritePartFiles = WritePartFiles && WriteMusicXml,
             WriteSoundFont = WriteSoundFont,
+            LeadWithMelody = LeadWithMelody,
         };
         foreach (var c in Voices) if (!c.InSheet) s.SheetExclude.Add(c.Name);
         foreach (var p in Parts) if (p.Staff != 0) s.Staves[p.Name] = (StaffMode)p.Staff;
@@ -431,14 +533,17 @@ public sealed class MainViewModel : Observable
         if (_spc == null || SelectedSong == null) return;
         var spc = _spc;
         var item = SelectedSong;
-        var settings = BuildSettings();
+        var settings = ForSong(BuildSettings(), item.Source, _game);
         var key = EmulationKey(item.Key, settings);
         var cached = _cachedKey == key ? _cached : null;
+        bool reextract = _reextract && cached != null;
+        _reextract = false;
         int version = ++_version;
         Busy = true;
         Status = cached == null ? $"Playing {item.FileName}..." : "Updating the score...";
 
-        Task.Run(() => cached == null ? SpcSongExporter.Analyze(spc, settings) : SpcSongExporter.Requantize(cached, settings))
+        Task.Run(() => cached == null ? SpcSongExporter.Analyze(spc, settings)
+                : reextract ? SpcSongExporter.Reextract(cached, settings) : SpcSongExporter.Requantize(cached, settings))
             .ContinueWith(t => Dispatcher.UIThread.Post(() =>
         {
             if (version != _version) return;
@@ -530,15 +635,15 @@ public sealed class MainViewModel : Observable
             row.Info = $"{inst}, {n.Count} {(n.Program == null ? "hits" : "notes")}{fate}";
         }
 
-        var names = a.Sheet.Parts.Select(p => (p.Name, p.IsDrums)).ToList();
-        if (!Parts.Select(p => p.Name).SequenceEqual(names.Select(n => n.Name)))
+        var names = a.Sheet.Parts.Select(p => (p.Name, p.IsDrums, Source: p.SourceName ?? p.Name)).ToList();
+        if (!Parts.Select(p => (p.Name, p.SourceName)).SequenceEqual(names.Select(n => (n.Name, n.Source))))
         {
             var keep = Parts.ToDictionary(p => p.Name, p => p.Staff);
             foreach (var p in Parts) p.PropertyChanged -= RowChanged;
             Parts.Clear();
             foreach (var n in names)
             {
-                var row = new PartRow { Name = n.Name, IsDrums = n.IsDrums, Color = ColorOfPart(n.Name, a), Staff = keep.GetValueOrDefault(n.Name) };
+                var row = new PartRow { Name = n.Name, SourceName = n.Source, IsDrums = n.IsDrums, Owner = this, Color = ColorOfPart(n.Name, a), Staff = keep.GetValueOrDefault(n.Name) };
                 row.PropertyChanged += RowChanged;
                 Parts.Add(row);
             }
@@ -554,7 +659,38 @@ public sealed class MainViewModel : Observable
                 StaffMode.Bass8vb => "bass 8vb",
                 _ => "treble clef",
             };
-            row.Info = $"{part.Notes.Count} notes{staff}";
+            row.Syncing = true;
+            row.IsMelody = part.IsMelody;
+            row.Syncing = false;
+            string melody = part.IsMelody
+                ? $"melody ({part.SourceName}, {(_game.MelodyOf(SelectedSong?.FileName ?? "") is string m && m.Length > 0 ? "your pick" : "found")})   ·   "
+                : "";
+            row.Info = $"{melody}{part.Notes.Count} notes{staff}";
+        }
+
+        // Instruments: one row per sample played as notes.
+        var used = song.Instruments.Where(x => !x.Value.IsDrum && song.Features[x.Key].Uses > 0).OrderBy(x => x.Key).ToList();
+        if (!Samples.Select(r => r.Hash).SequenceEqual(used.Select(x => x.Value.Hash)))
+        {
+            Samples.Clear();
+            foreach (var (index, inst) in used)
+            {
+                var voicesUsing = song.Voices.Where(v => v.NoteSamples.Contains(index)).Select(v => (v.Voice + 1).ToString());
+                Samples.Add(new SampleRow
+                {
+                    Index = index, Hash = inst.Hash, Owner = this,
+                    Label = $"Sample {index:X2} (voice {string.Join(", ", voicesUsing)})",
+                    Choices = SampleRow.ChoicesWith(inst.Guessed.Length > 0 ? inst.Guessed : inst.Name),
+                });
+            }
+            OnPropertyChanged(nameof(HasSamples));
+        }
+        foreach (var row in Samples)
+        {
+            var e = _game.Samples.FirstOrDefault(x => string.Equals(x.Hash, row.Hash, StringComparison.OrdinalIgnoreCase));
+            row.Syncing = true;
+            row.Choice = e?.Program is int p ? p + 1 : 0;
+            row.Syncing = false;
         }
     }
 
@@ -613,11 +749,12 @@ public sealed class MainViewModel : Observable
                 Directory.CreateDirectory(home);
                 var files = await Task.Run(() =>
                 {
-                    var a = cached != null && cachedKey == EmulationKey(song.Key, settings)
-                        ? SpcSongExporter.Requantize(cached, settings)
-                        : SpcSongExporter.Analyze(song.Source.Load(), settings);
-                    if (SpcSongExporter.IsShort(a.Loop, settings.MinSeconds)) return new List<string>();
-                    return SpcSongExporter.Export(a, Path.Combine(home, song.FileName), settings);
+                    var st = ForSong(settings, song.Source);
+                    var a = cached != null && cachedKey == EmulationKey(song.Key, st)
+                        ? SpcSongExporter.Requantize(cached, st)
+                        : SpcSongExporter.Analyze(song.Source.Load(), st);
+                    if (SpcSongExporter.IsShort(a.Loop, st.MinSeconds)) return new List<string>();
+                    return SpcSongExporter.Export(a, Path.Combine(home, song.FileName), st);
                 });
                 written.AddRange(files);
                 done++;

@@ -53,6 +53,18 @@ Step 3 (the readable score) adds:
   played against the notes as written in the piano roll, listen to the song as the SNES plays
   it, and export the checked songs.
 
+Picking by hand:
+
+- **the melody leads**: the part carrying the tune (the high line that sings: mostly steps and
+  small skips, the most going on, there through most of the song) goes first in the score and
+  the quantized MIDI, named "Melody", at f over an mp band; a pad or string section carrying it
+  becomes a solo voice of its family. The as-played MIDI is untouched. `--no-melody` turns it off.
+- **a game's instruments file**: in the app, pick the instrument for any sample and tick the
+  part that is the melody; on the command line, `spc2midi pick`. Picks go to `game.instruments.json`
+  beside `game.rsn` (or `instruments.json` beside loose SPCs; `%APPDATA%\KitSPC2MIDI\games` if that
+  folder can't be written). Instruments are kept by sample fingerprint, so every song in the game
+  that uses the sample follows; the melody is kept per song. Every conversion of the game uses the file.
+
 ## The app
 
 Run `KitSPC2MIDI.exe` (the `KitSpc2Midi.Gui` project), or drop an `.spc`, an `.rsn` or a folder on it.
@@ -67,6 +79,9 @@ spc2midi convert <file.spc|file.rsn|folder> [--track N|name] [--seconds S] [--ou
                  [--no-triplets] [--no-swing] [--no-realign] [--meter 3/4] [--grid FRAMES]
                  [--units-per-beat N] [--bar-offset N] [--arpeggios chord|last]
                  [--staff auto|single] [--part-staff "Name=bass"] [--split-at C4] [--exclude "Voice 3,Drums"]
+                 [--melody "Part name"] [--no-melody] [--game-file file.json] [--no-game-file]
+spc2midi pick    <file.rsn|file.spc> --track N|name [--sample 0D=33]... [--melody "Part name"|auto]
+                 save picks to the game's instruments file; with nothing to set, list the samples and parts
 spc2midi info    <file.spc|file.rsn> [--track N|name]   tags, and each sample: pitch, instrument, measurements, fingerprint
 spc2midi library <file.spc|file.rsn|folder> [--out file.json]   starter library file with the guesses filled in
 spc2midi notes   <file.spc|file.rsn> [--track N|name] [--seconds S] [--voice N]

@@ -19,6 +19,8 @@ public sealed record SampleInstrument
     public bool FromLibrary { get; init; }
     /// <summary>Why the guess came out this way, in a few words.</summary>
     public string Reason { get; init; } = "";
+    /// <summary>What the guess would be without the library (for showing beside a person's pick).</summary>
+    public string Guessed { get; init; } = "";
 
     public string Describe() => IsDrum ? $"drum {DrumKey} {GeneralMidi.DrumName(DrumKey)}" : $"program {Program} {GeneralMidi.ProgramName(Program)}";
 }
@@ -51,6 +53,7 @@ public static class InstrumentGuesser
                 Transpose = e.Transpose ?? 0,
                 FromLibrary = true,
                 Reason = "library",
+                Guessed = guess.IsDrum ? guess.Describe() : guess.Name,
             };
             if (inst.IsDrum) usedDrumKeys.Add(inst.DrumKey);
             result[s.Index] = inst;
@@ -68,7 +71,7 @@ public static class InstrumentGuesser
     {
         SampleInstrument Tonal(int program, string why) => new()
         {
-            Index = s.Index, Hash = s.Hash, Name = GeneralMidi.ProgramName(program), Program = program, Reason = why,
+            Index = s.Index, Hash = s.Hash, Name = GeneralMidi.ProgramName(program), Program = program, Reason = why, Guessed = GeneralMidi.ProgramName(program),
         };
 
         if (!f.Pitched)
@@ -101,6 +104,9 @@ public static class InstrumentGuesser
         if (median < 48)
         {
             if (decays) return Tonal(33, "low, plucked");
+            // A bass holds one wave or a few; a long loop that keeps moving, or a bowed swell, is a
+            // section of low strings (Super Metroid's "Brinstar Overgrowth"), however deep it plays.
+            if (longLoop || slowAttack) return Tonal(48, longLoop ? "low, long moving loop: low strings" : "low, slow attack: low strings");
             // Pure: the flue pipe of an organ pedal. With harmonics, the same kind of wave is a synth bass.
             if (organ && pure) return Tonal(19, "low, steady pure single-cycle tone: organ pedal");
             if (hollow || bright || singleCycle) return Tonal(38, singleCycle ? "low, synthetic wave" : "low, sustained, buzzy");
@@ -119,6 +125,10 @@ public static class InstrumentGuesser
             return Tonal(48, "slow attack, sustained");
         }
         if (organ && pure) return Tonal(19, "sustained, pure, steady single-cycle wave: organ-like");
+        // A flute reaches no lower than middle C. Short, round notes below it are a bass line low
+        // down (the "Snowy Mountain" of tsp-63), and plucked strings between.
+        if (pure && median < 60 && f.NoteSeconds < 0.25)
+            return median < 53 ? Tonal(33, "short pure notes low down: bass line") : Tonal(45, "short pure notes under middle C: pizzicato");
         if (pure) return Tonal(73, "sustained, nearly pure tone");
         if (hollow) return Tonal(median >= 72 ? 80 : 71, "sustained, hollow (odd harmonics)");
         // An organ doesn't sing with vibrato; a synthesizer lead does (Super Street Fighter II's "Balrog").

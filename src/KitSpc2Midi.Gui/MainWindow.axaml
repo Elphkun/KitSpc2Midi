@@ -98,6 +98,8 @@
                   ToolTip.Tip="Voices with the same instrument that start their notes together become one part with chords." />
         <CheckBox Content="Name parts by instrument" IsChecked="{Binding NameByInstrument}"
                   ToolTip.Tip="Off: parts keep their voice names, e.g. 'Voice 3 (Church Organ)'." />
+        <CheckBox Content="Lead with the melody" IsChecked="{Binding LeadWithMelody}"
+                  ToolTip.Tip="The part carrying the tune goes first, named 'Melody', played f over an mp band, so it stands out in MuseScore. Tick 'Melody' beside a score part to choose it yourself. The MIDI as played keeps the chip's levels." />
         <CheckBox Content="Grace notes" IsChecked="{Binding GraceNotes}" />
         <CheckBox Content="Slides as scoop / fall marks" IsChecked="{Binding Articulations}" />
         <CheckBox Content="Fast warbles as trills" IsChecked="{Binding TrillMarks}" />
@@ -167,7 +169,7 @@
     <!-- Voices, parts and preview -->
     <Grid RowDefinitions="Auto,*">
       <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto">
-      <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,0,12,0">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,0,12,0">
       <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,6">
         <TextBlock Text="Voices" Classes="h" Margin="0" VerticalAlignment="Center" />
         <TextBlock Grid.Column="1" Text="Only: export just that voice (press again for all)." Classes="hint" VerticalAlignment="Center" Margin="12,0,0,0" />
@@ -196,12 +198,29 @@
       <ItemsControl Grid.Row="4" ItemsSource="{Binding Parts}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="local:PartRow">
-            <Grid ColumnDefinitions="18,180,140,*" Margin="0,1">
+            <Grid ColumnDefinitions="18,180,140,84,*" Margin="0,1">
               <Border Width="10" Height="10" CornerRadius="2" Background="{Binding Color}" VerticalAlignment="Center" />
               <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
               <ComboBox Grid.Column="2" ItemsSource="{x:Static local:PartRow.StaffChoices}" SelectedIndex="{Binding Staff}"
                         IsEnabled="{Binding CanChooseStaff}" HorizontalAlignment="Stretch" Margin="0,0,8,0" />
-              <TextBlock Grid.Column="3" Text="{Binding Info}" Classes="hint" VerticalAlignment="Center" />
+              <CheckBox Grid.Column="3" Content="Melody" IsChecked="{Binding IsMelody}" IsVisible="{Binding CanBeMelody}"
+                        ToolTip.Tip="Lead the score with this part. Saved for this song in the game's instruments file; untick to let the app find the melody again." />
+              <TextBlock Grid.Column="4" Text="{Binding Info}" Classes="hint" VerticalAlignment="Center" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <Grid Grid.Row="5" ColumnDefinitions="Auto,*" IsVisible="{Binding HasSamples}">
+        <TextBlock Text="Instruments" Classes="h" />
+        <TextBlock Grid.Column="1" Text="{Binding GameFileText}" Classes="hint" VerticalAlignment="Bottom" Margin="12,0,0,2" TextTrimming="CharacterEllipsis" />
+      </Grid>
+      <TextBlock Grid.Row="6" Text="Pick what a sample is written as. The pick is kept for every song in the game that uses the sample." Classes="hint" IsVisible="{Binding HasSamples}" />
+      <ItemsControl Grid.Row="7" ItemsSource="{Binding Samples}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="local:SampleRow">
+            <Grid ColumnDefinitions="198,260,*" Margin="0,1">
+              <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding Choices}" SelectedIndex="{Binding Choice}" HorizontalAlignment="Stretch" MaxDropDownHeight="400" />
             </Grid>
           </DataTemplate>
         </ItemsControl.ItemTemplate>

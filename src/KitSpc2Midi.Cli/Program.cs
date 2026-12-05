@@ -35,6 +35,18 @@ using KitSpc2Midi.Core.Spc;
 //     --exclude "Voice 3,Drums"            leave voices (or score parts, by name) out of the score
 //     --part-files                         also write each part as its own "<name> - <part>.musicxml"
 //     --min-seconds N                      skip songs shorter than N seconds before they repeat or stop
+//     --melody "Part name"                 lead with this part (by the name the converter gives it)
+//     --no-melody                          keep the parts as they are; by default the part carrying the tune
+//                                          is found and written first, named "Melody", at f over an mp band
+//                                          (the score and the quantized MIDI only; the SNES MIDI is untouched)
+//   Hand-picked choices per game: a game file beside the archive ("tsp.rsn" -> "tsp.instruments.json"),
+//   or "instruments.json" beside loose SPCs, is used automatically by convert, info and report. It holds
+//   instruments per sample (as a library file, winning over libraries) and the melody part per song.
+//     --game-file file.json                use this game file instead;  --no-game-file  ignore it
+//   spc2midi pick    <file.rsn|file.spc> --track N|name [--sample 0D=33]... [--melody "Part name"|--melody auto]
+//     Writes choices to the game file: --sample sets a sample's General MIDI program (by its number as
+//     "info" lists it; =auto takes the pick back), --melody marks the song's melody part (auto: let it be found).
+//     With nothing to set it lists the song's samples, parts and the choices already made.
 //   spc2midi info    <file.spc>                        tags, and each sample: pitch, instrument, fingerprint
 //   spc2midi library <file.spc|folder> [--out file.json]
 //     Writes a starter library file listing every sample used, with the guessed instrument
@@ -55,7 +67,7 @@ using KitSpc2Midi.Core.Spc;
 
 if (args.Length < 2)
 {
-    Console.Error.WriteLine("Usage: spc2midi <convert|info|notes|library|wav|report> <file.spc|file.rsn|folder> [--track N|name] [--seconds S] [--out path] [--voice N] [--no-bend] [--no-expression] [--no-snap]");
+    Console.Error.WriteLine("Usage: spc2midi <convert|info|notes|library|wav|report|pick> <file.spc|file.rsn|folder> [--track N|name] [--seconds S] [--out path] [--voice N] [--no-bend] [--no-expression] [--no-snap]");
     return 1;
 }
 
@@ -68,6 +80,9 @@ string? csvPath = null;
 int? voiceArg = null;
 bool bend = true, expression = true, snap = true, piano = false, keepDrums = false, soundfont = false;
 var libraryPaths = new List<string>();
+string? gameFileArg = null, melodyArg = null;
+bool useGameFile = true, leadWithMelody = true;
+var samplePicks = new List<string>();
 bool sheet = false, triplets = true, swing = true, realign = true, partFiles = false, strictSplit = false;
 double? timing = null;
 bool? keepDoubles = null, keepEchoes = null, chords = null, keepVoices = null;
@@ -95,6 +110,11 @@ for (int i = 2; i < args.Length; i++)
         case "--soundfont": soundfont = true; break;
         case "--library": libraryPaths.Add(args[++i]); break;
         case "--sheet": sheet = true; break;
+        case "--game-file": gameFileArg = args[++i]; break;
+        case "--no-game-file": useGameFile = false; break;
+        case "--melody": melodyArg = args[++i]; break;
+        case "--no-melody": leadWithMelody = false; break;
+        case "--sample": samplePicks.Add(args[++i]); break;
         case "--detail": detail = args[++i].ToLowerInvariant(); break;
         case "--keep-doubles": keepDoubles = true; break;
         case "--keep-echoes": keepEchoes = true; break;
@@ -185,15 +205,19 @@ try
                     }
                     return 0;
                 }
-                var spc = SpcSources.Pick(sources, trackArg).Load();
+                var picked = SpcSources.Pick(sources, trackArg);
+                var spc = picked.Load();
+                var gameInfo = GameFor(picked);
+                var infoOptions = gameInfo == null ? options : options.WithLibrary(gameInfo.Over(library));
                 Console.WriteLine($"Song:    {spc.SongTitle}");
                 Console.WriteLine($"Game:    {spc.GameTitle}");
                 Console.WriteLine($"Artist:  {spc.Artist}");
                 Console.WriteLine($"Dumper:  {spc.Dumper}");
                 Console.WriteLine($"Length:  {spc.PlaySeconds} s, fade {spc.FadeMillis} ms");
-                var song = new SpcMidiConverter(options).ExtractNotes(SpcPlayer.Play(spc, SecondsFor(spc)));
+                var song = new SpcMidiConverter(infoOptions).ExtractNotes(SpcPlayer.Play(spc, SecondsFor(spc)));
                 var log = song.Log;
                 Console.WriteLine($"Library: {library.Count} samples from {library.LoadedFiles.Count} file(s)");
+                if (gameInfo != null) Console.WriteLine($"Game:    {gameInfo.Samples.Count} sample pick(s) from {GameFilePath(picked)}");
                 Console.WriteLine();
                 Console.WriteLine("Samples used (pitch = key at pitch $1000):");
                 foreach (var s in log.Samples.All.OrderBy(s => s.Index))
@@ -276,7 +300,7 @@ try
                 int done = 0;
                 Parallel.For(0, sources.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, i =>
                 {
-                    rows[i] = SongReport.Run(sources[i], settings);
+                    rows[i] = SongReport.Run(sources[i], GameFor(sources[i]) is { } game ? game.For(settings, sources[i].Name) : settings);
                     int d = Interlocked.Increment(ref done);
                     Console.Error.Write($"\r{d}/{sources.Count}");
                 });
@@ -291,6 +315,54 @@ try
                     File.WriteAllLines(csvPath, new[] { SongReport.CsvHeader }.Concat(rows.Select(r => r.Csv())));
                     Console.WriteLine($"Wrote {csvPath}");
                 }
+                return 0;
+            }
+        case "pick":
+            {
+                var source = SpcSources.Pick(SpcSources.Expand(path), trackArg);
+                var game = (useGameFile ? GameFor(source) : null) ?? new GameChoices();
+                string where = GameFilePath(source);
+                bool changed = false;
+                foreach (var pick in samplePicks)
+                {
+                    var kv = pick.Split('=', 2);
+                    int? program = kv.Length == 2 && kv[1].Trim().ToLowerInvariant() == "auto" ? null
+                        : kv.Length == 2 && int.TryParse(kv[1], out int pr) && pr is >= 0 and <= 127 ? pr : -1;
+                    if (kv.Length != 2 || program == -1 || !int.TryParse(kv[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int index))
+                    { Console.Error.WriteLine("--sample: use \"0D=33\" (sample number as info lists it, General MIDI program 0-127, or auto)"); return 1; }
+                    var spcFile = source.Load();
+                    var played = SpcPlayer.Play(spcFile, Math.Min(SecondsFor(spcFile), 30));
+                    var sample = played.Samples.All.FirstOrDefault(x => x.Index == index);
+                    if (sample == null) { Console.Error.WriteLine($"{source.Name} has no sample {index:X2}"); return 1; }
+                    game.SetProgram(sample.Hash, program, $"{source.Name} (sample {index:X2})");
+                    Console.WriteLine($"Sample {index:X2}: {(program is int pp ? $"program {pp} {GeneralMidi.ProgramName(pp)}" : "back to the guess")}");
+                    changed = true;
+                }
+                if (melodyArg != null)
+                {
+                    bool auto = melodyArg.Trim().ToLowerInvariant() == "auto";
+                    game.SetMelody(source.Name, auto ? null : melodyArg.Trim());
+                    Console.WriteLine(auto ? $"{source.Name}: melody found automatically" : $"{source.Name}: melody is \"{melodyArg.Trim()}\"");
+                    changed = true;
+                }
+                if (changed)
+                {
+                    string saved = game.Save(source, gameFileArg);
+                    Console.WriteLine($"Wrote {saved}");
+                    return 0;
+                }
+                // Nothing to set: show what there is to choose from.
+                var a = SpcSongExporter.Analyze(source.Load(), game.For(Settings(), source.Name));
+                Console.WriteLine($"{source.Name}: {SpcSongExporter.Title(a.File, source.Name)}   game file: {where}{(File.Exists(where) ? "" : " (none yet)")}");
+                Console.WriteLine("Samples (pick with --sample NN=program):");
+                foreach (var (index, inst) in a.Song.Instruments.OrderBy(x => x.Key))
+                {
+                    if (a.Song.Features[index].Uses == 0) continue;
+                    Console.WriteLine($"  {index:X2}  {inst.Describe(),-36} {(inst.FromLibrary ? "picked" : "guess: " + inst.Reason)}");
+                }
+                Console.WriteLine("Parts (pick with --melody \"name\"):");
+                foreach (var p in a.Sheet.Parts)
+                    Console.WriteLine($"  {(p.IsMelody ? "*" : " ")} {p.SourceName ?? p.Name}{(p.IsMelody ? $"  (melody{(game.MelodyOf(source.Name) != null ? ", picked" : ", found")})" : "")}");
                 return 0;
             }
         case "wav":
@@ -348,6 +420,7 @@ ExportSettings Settings()
     if (keepDoubles == true) st.Arrange.DropDoubles = false;
     if (keepEchoes == true) st.Arrange.DropEchoes = false;
     if (chords == false) st.Arrange.MergeChords = false;
+    st.LeadWithMelody = leadWithMelody;
     st.Notation.AutoGrandStaff = staffArg != "single";
     st.Notation.GrandStaffSplit = splitAt;
     if (strictSplit) st.Notation.GrandStaffBand = 0;
@@ -360,6 +433,8 @@ void Convert(SpcSource source, bool batch)
 {
     var spc = source.Load();
     var settings = Settings();
+    if (GameFor(source) is { } game) settings = game.For(settings, source.Name);
+    if (melodyArg != null) settings.MelodyPart = melodyArg;
     string name = source.Name;
     // Loose SPCs get their MIDI beside them; songs from "game.rsn" go in a "game" folder beside it.
     string home = Path.GetDirectoryName(Path.GetFullPath(source.Path))!;
@@ -390,10 +465,20 @@ void Convert(SpcSource source, bool batch)
         if (q.Shifts.Count > 0) Console.WriteLine($"    kept the beat across {q.Shifts.Count} spot(s) where the song slips off it (notes held a step long or short)");
         foreach (var x in a.Arrangement.Dropped) Console.WriteLine($"    left out: {x}");
         foreach (var x in a.Arrangement.Merged) Console.WriteLine($"    merged: {x}");
-        Console.WriteLine($"    parts: {string.Join(", ", q.Parts.Select(p => p.Name))}");
+        Console.WriteLine($"    parts: {string.Join(", ", q.Parts.Select(p => p.IsMelody ? $"{p.Name} ({p.SourceName})" : p.Name))}");
     }
     foreach (var f in files) Console.WriteLine($"  -> {f}");
 }
+
+// The song's game file: --game-file, else the one beside it (or in app data), unless --no-game-file.
+GameChoices? GameFor(SpcSource source)
+{
+    if (!useGameFile) return null;
+    if (gameFileArg != null) return File.Exists(gameFileArg) ? GameChoices.Load(gameFileArg) : null;
+    return GameChoices.Locate(source) is string p ? GameChoices.Load(p) : null;
+}
+
+string GameFilePath(SpcSource source) => gameFileArg ?? GameChoices.Locate(source) ?? GameChoices.PathBeside(source);
 
 static string NoteName(double key)
 {

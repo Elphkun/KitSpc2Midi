@@ -8,7 +8,7 @@ using KitSpc2Midi.Core.Spc;
 internal static class SongReport
 {
     internal sealed record Row(string Source, string Track, string Title, string Loop, double Intro, double LoopLength,
-        double Bpm, string Meter, double Fit, int Voices, int Notes, int DrumHits, string Instruments, string Error, double Seconds, int TagSeconds = 0, int Tempos = 1)
+        double Bpm, string Meter, double Fit, int Voices, int Notes, int DrumHits, string Instruments, string Error, double Seconds, int TagSeconds = 0, int Tempos = 1, string Melody = "")
     {
         public bool LoopFound => Loop is "loops" or "ends";
 
@@ -26,11 +26,11 @@ internal static class SongReport
         public string Csv() => string.Join(",", new[]
         {
             Q(Source), Q(Track), Q(Title), Loop, F(Intro), F(LoopLength), F(Bpm), Meter, F(Fit), Voices.ToString(), Notes.ToString(),
-            DrumHits.ToString(), Q(Instruments), Q(Error), F(Seconds), TagSeconds.ToString(), Tempos.ToString(),
+            DrumHits.ToString(), Q(Instruments), Q(Error), F(Seconds), TagSeconds.ToString(), Tempos.ToString(), Q(Melody),
         });
     }
 
-    public const string CsvHeader = "source,track,title,loop,intro_s,loop_s,bpm,meter,grid_fit,voices,notes,drum_hits,instruments,error,run_s,tag_s,tempos";
+    public const string CsvHeader = "source,track,title,loop,intro_s,loop_s,bpm,meter,grid_fit,voices,notes,drum_hits,instruments,error,run_s,tag_s,tempos,melody";
 
     public static string Header() =>
         $"{"Track",-22} {"Title",-28} {"Loop",-22} {"Tag",5} {"BPM",6} {"Meter",-5} {"Fit",5} {"Vo",3} {"Notes",6} {"Drums",6}  Instruments (voice:program)";
@@ -60,7 +60,8 @@ internal static class SongReport
             string loop = a.Loop.Kind switch { LoopKind.Loops => "loops", LoopKind.Ends => "ends", _ => "none" };
             double intro = a.Loop.Kind == LoopKind.Ends ? a.Loop.EndSeconds : a.Loop.StartSeconds;
             return new Row(src, source.Name, SpcSongExporter.Title(spc, source.Name), loop, intro, a.Loop.LengthSeconds,
-                g.BeatBpm, g.Meter, g.Fit, voices.Count, notes, hits, string.Join("; ", voices), "", sw.Elapsed.TotalSeconds, spc.PlaySeconds, Math.Max(1, g.Sections.Count));
+                g.BeatBpm, g.Meter, g.Fit, voices.Count, notes, hits, string.Join("; ", voices), "", sw.Elapsed.TotalSeconds, spc.PlaySeconds, Math.Max(1, g.Sections.Count),
+                a.Sheet.Parts.FirstOrDefault(p => p.IsMelody) is { } m ? $"{m.SourceName} ({m.Program})" : "");
         }
         catch (Exception e)
         {

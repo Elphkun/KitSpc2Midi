@@ -1,5 +1,6 @@
 using KitSpc2Midi.Core.Notation;
 using KitSpc2Midi.Core.Conversion;
+using KitSpc2Midi.Core.Instruments;
 using KitSpc2Midi.Core.Spc;
 
 namespace KitSpc2Midi.Tests;
@@ -246,16 +247,125 @@ public class LibraryTests
             int keyOns = a.Song.Log.KeyOns[v].Count;
             if (v is 0 or 5) Assert.InRange(notes, keyOns - 10, keyOns * 1.1);
         }
-        var lead = a.Sheet.Parts.Single(p => p.Name.StartsWith("Voice 6"));
+        var lead = a.Sheet.Parts.Single(p => (p.SourceName ?? p.Name).StartsWith("Voice 6"));
         Assert.Equal(81, lead.Program);
         Assert.True(lead.Notes.Count(n => n.Grace.Count > 0) <= 2, "grace notes in the lead");
-        // Every part is written at one level: the lead is no longer p under an f piano.
+        // The lead is no longer p under an f piano: it leads the score, over the band.
+        Assert.True(lead.IsMelody, "the lead is the melody");
         var piano = a.Sheet.Parts.Single(p => p.Name.StartsWith("Voice 3"));
-        Assert.True(lead.Notes.Average(n => n.Volume) >= piano.Notes.Average(n => n.Volume) - 1);
+        Assert.True(lead.Notes.Average(n => n.Volume) >= piano.Notes.Average(n => n.Volume) + 3);
 
         // Voice 1 plays the lead again about 60 ms later, a driver tick early or late: an echo.
         var b = AnalyzeTrack("ssf2.rsn", "ssf2-09", DetailLevel.Balanced)!;
         Assert.Contains(b.Arrangement.Dropped, d => d.StartsWith("Voice 1 echoes Voice 6"));
         Assert.True(b.Sheet.Grid.Fit >= 0.95, $"grid fit {b.Sheet.Grid.Fit:P0}");
+    }
+
+    [Fact]
+    public void InstrumentGuessesFollowWhatIsPlayed()
+    {
+        // Traverse, "A Snowy Mountain": a round, pure tone playing short notes around E3 is a bass
+        // line, not a flute (a flute doesn't go below middle C).
+        if (AnalyzeTrack("tsp.rsn", "tsp-63") is { } tsp)
+            Assert.Equal(33, tsp.Song.Instruments[0x0D].Program);
+        // Super Metroid, "Brinstar Overgrown": the deep strings loop a long, moving stretch of a
+        // string section; low as they play, they're strings, not a bass guitar.
+        if (AnalyzeTrack("sm.rsn", "sm-19") is { } sm)
+        {
+            Assert.Equal(48, sm.Song.Instruments[0x24].Program);
+            Assert.Equal(33, sm.Song.Instruments[0x19].Program);   // the real bass stays a bass
+        }
+    }
+
+    [Fact]
+    public void MelodyLeadsTheScore()
+    {
+        // The part carrying the tune goes first, named "Melody", at f over an mp band.
+        foreach (var (archive, track, part) in new[]
+        {
+            ("ssf2.rsn", "ssf2-09", "Lead 2"),          // the synth lead, not the flute's held counterline
+            ("smt.rsn", "smt-17", "Church Organ 1"),     // Cathedral: the moving organ line, not the chords or the pedal
+            ("dance.rsn", "dance-05", "Flute"),          // Syoh
+            ("ct.rsn", "ct-102a", "Trumpet"),            // Chrono Trigger's theme
+        })
+        {
+            if (AnalyzeTrack(archive, track) is not { } a) continue;
+            var melody = a.Sheet.Parts[0];
+            Assert.True(melody.IsMelody, track);
+            Assert.Equal(MelodyFinder.MelodyName, melody.Name);
+            Assert.StartsWith(part, melody.SourceName);
+            Assert.Single(a.Sheet.Parts, p => p.IsMelody);
+            static int Usual(QPart p) => p.Notes.Select(n => n.Volume).OrderBy(v => v).ElementAt((int)(0.9 * (p.Notes.Count - 1)));
+            Assert.Equal(MelodyFinder.MelodyLevel, Usual(melody));
+            foreach (var p in a.Sheet.Parts.Where(p => !p.IsDrums && !p.IsMelody && p.Notes.Count > 0))
+                Assert.True(Usual(p) <= MelodyFinder.AccompanimentLevel, $"{track} {p.Name}");
+        }
+    }
+
+    [Fact]
+    public void MelodyCanBePickedOrTurnedOff()
+    {
+        if (SongTests.Find("ssf2.rsn") is not string path) return;
+        var src = SpcSources.Pick(SpcSources.Expand(path), "ssf2-09");
+        var settings = new ExportSettings();
+        settings.ApplyDetail(DetailLevel.Balanced);
+        var a = SpcSongExporter.Analyze(src.Load(), settings);
+
+        settings.MelodyPart = "Flute";
+        var picked = SpcSongExporter.Requantize(a, settings);
+        Assert.Equal("Flute", picked.Sheet.Parts[0].SourceName);
+        Assert.True(picked.Sheet.Parts[0].IsMelody);
+
+        settings.MelodyPart = null;
+        settings.LeadWithMelody = false;
+        var off = SpcSongExporter.Requantize(a, settings);
+        Assert.DoesNotContain(off.Sheet.Parts, p => p.IsMelody || p.Name == MelodyFinder.MelodyName);
+        // The SNES MIDI's notes come from the chip either way.
+        Assert.Equal(a.Notes.Tonal.Sum(c => c.Notes.Count), off.Notes.Tonal.Sum(c => c.Notes.Count));
+    }
+
+    [Fact]
+    public void GameFilePicksApplyToEverySongInTheGame()
+    {
+        if (SongTests.Find("tsp.rsn") is not string path) return;
+        string dir = Path.Combine(Path.GetTempPath(), "kitspc2midi-game-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            string copy = Path.Combine(dir, "tsp.rsn");
+            File.Copy(path, copy);
+            var sources = SpcSources.Expand(copy);
+            var song = SpcSources.Pick(sources, "tsp-63");
+            var settings = new ExportSettings();
+            settings.ApplyDetail(DetailLevel.Balanced);
+            var a = SpcSongExporter.Analyze(song.Load(), settings);
+            string hash = a.Song.Instruments[0x0D].Hash;
+
+            var game = new GameChoices();
+            game.SetProgram(hash, 32, "tsp-63 (sample 0D)");
+            game.SetMelody("tsp-63", "String Ensemble 1 2");
+            string saved = game.Save(song);
+            Assert.Equal(Path.Combine(dir, "tsp" + GameChoices.Suffix), saved);
+
+            var loaded = GameChoices.LoadFor(song);
+            var st = loaded.For(settings, "tsp-63");
+            Assert.Null(settings.MelodyPart);                    // the shared settings are left alone
+            var b = SpcSongExporter.Reextract(a, st);
+            var inst = b.Song.Instruments[0x0D];
+            Assert.Equal(32, inst.Program);
+            Assert.True(inst.FromLibrary);
+            Assert.Equal("Electric Bass (finger)", inst.Guessed);
+            Assert.Equal("String Ensemble 1 2", b.Sheet.Parts[0].SourceName);
+
+            // Another song of the game takes the sample pick too, but not tsp-63's melody.
+            var other = sources.First(s => s.Name != "tsp-63");
+            Assert.Null(GameChoices.LoadFor(other).MelodyOf(other.Name));
+            Assert.Equal(32, GameChoices.LoadFor(other).Over(null).Find(hash)?.Program);
+
+            // Taking the pick back removes the entry.
+            loaded.SetProgram(hash, null);
+            Assert.Empty(loaded.Samples);
+        }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
 }

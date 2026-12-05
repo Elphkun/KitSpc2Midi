@@ -24,9 +24,16 @@ public sealed class ExportSettings
     public NotationOptions Notation { get; set; } = new();
     public ArrangeOptions Arrange { get; set; } = new();
     /// <summary>Staff layout per part name; parts not listed use Auto.</summary>
-    public Dictionary<string, StaffMode> Staves { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, StaffMode> Staves { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Voices ("Voice 3", "Drums") or score parts to leave out of the score and the quantized MIDI.</summary>
-    public HashSet<string> SheetExclude { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> SheetExclude { get; private set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// Lead the score and the quantized MIDI with the melody: first, named "Melody", f over an mp
+    /// band. The SNES MIDI always keeps the chip's own order and levels.
+    /// </summary>
+    public bool LeadWithMelody { get; set; } = true;
+    /// <summary>The part to lead with, by the arranger's name, instead of the one found (hand-picked).</summary>
+    public string? MelodyPart { get; set; }
     /// <summary>Skip songs shorter than this many seconds before they repeat or stop (0 = keep all).</summary>
     public double MinSeconds { get; set; }
 
@@ -35,6 +42,15 @@ public sealed class ExportSettings
     public bool WriteQuantizedMidi { get; set; } = true;
     public bool WritePartFiles { get; set; }
     public bool WriteSoundFont { get; set; }
+
+    /// <summary>A copy that can be changed without touching this one (the staff and exclude lists are copied too).</summary>
+    public ExportSettings Clone()
+    {
+        var c = (ExportSettings)MemberwiseClone();
+        c.Staves = new(Staves, StringComparer.OrdinalIgnoreCase);
+        c.SheetExclude = new(SheetExclude, StringComparer.OrdinalIgnoreCase);
+        return c;
+    }
 
     /// <summary>
     /// Set the score options for a level. Readable: fewest marks, arpeggios as the note they land
@@ -109,6 +125,13 @@ public static class SpcSongExporter
     public static bool IsShort(LoopInfo loop, double minSeconds) =>
         minSeconds > 0 && UniqueSeconds(loop) is double t && t < minSeconds;
 
+    /// <summary>
+    /// Work the notes out again from the already played song (no emulation), for when the
+    /// instruments changed: a person picked one for a sample.
+    /// </summary>
+    public static SpcAnalysis Reextract(SpcAnalysis a, ExportSettings s) =>
+        Requantize(a with { Song = new SpcMidiConverter(s.Midi).ExtractNotes(a.Song.Log) }, s);
+
     /// <summary>Make the score again from already extracted notes (fast: no emulation).</summary>
     public static SpcAnalysis Requantize(SpcAnalysis a, ExportSettings s)
     {
@@ -127,8 +150,9 @@ public static class SpcSongExporter
         var q = Quantizer.Quantize(arranged, a.File.Title.Length > 0 ? a.File.Title : "SPC", a.File.Artist, s.Sheet);
         q.Parts.RemoveAll(p => s.SheetExclude.Contains(p.Name));
         RepeatMarks.Apply(q, a.Loop);
+        if (s.LeadWithMelody) MelodyFinder.Apply(q, s.MelodyPart);
         foreach (var p in q.Parts)
-            if (s.Staves.TryGetValue(p.Name, out var mode)) p.Staff = mode;
+            if (s.Staves.TryGetValue(p.Name, out var mode) || (p.SourceName != null && s.Staves.TryGetValue(p.SourceName, out mode))) p.Staff = mode;
         return a with { Notes = notes, Sheet = q, Arrangement = report, MidiEnd = midiEnd };
     }
 

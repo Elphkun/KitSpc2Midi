@@ -24,6 +24,8 @@ public sealed class QNote
     /// <summary>MIDI keys; more than one makes a chord.</summary>
     public required List<int> Keys { get; init; }
     public int Volume { get; set; }
+    /// <summary>The volume the chip played, before the parts were balanced.</summary>
+    public int RawVolume { get; set; }
     public PitchShape Shape { get; init; }
     /// <summary>The upper note of a trill on this note, if it is one.</summary>
     public int? TrillUpper { get; init; }
@@ -34,10 +36,14 @@ public sealed class QNote
 
 public sealed class QPart
 {
-    public required string Name { get; init; }
+    public required string Name { get; set; }
+    /// <summary>The arranger's name for the part, when it was renamed (to "Melody").</summary>
+    public string? SourceName { get; set; }
+    /// <summary>The part carrying the tune (see <see cref="MelodyFinder"/>).</summary>
+    public bool IsMelody { get; set; }
     public bool IsDrums { get; init; }
     public int MidiChannel { get; init; }
-    public int Program { get; init; }
+    public int Program { get; set; }
     /// <summary>Staff layout; Auto picks from the range when the score is written.</summary>
     public StaffMode Staff { get; set; } = StaffMode.Auto;
     public List<QNote> Notes { get; } = new();
@@ -269,6 +275,7 @@ public static class Quantizer
     {
         foreach (var p in parts.Where(p => !p.IsDrums && p.Notes.Count > 0))
         {
+            foreach (var n in p.Notes) n.RawVolume = n.Volume;
             // The part's usual loud note: the 90th percentile, so a few accents don't set it.
             var sorted = p.Notes.Select(n => n.Volume).OrderBy(v => v).ToList();
             int usual = sorted[(int)Math.Floor(0.9 * (sorted.Count - 1))];
