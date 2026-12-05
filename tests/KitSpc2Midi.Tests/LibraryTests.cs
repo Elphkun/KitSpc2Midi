@@ -386,6 +386,22 @@ public class LibraryTests
     }
 
     [Fact]
+    public void DancingMadPart5IsInTuneAndLedByTheTopLine()
+    {
+        // Final Fantasy VI, "Dancing Mad" part 5. The piano-like hit (sample 26) has overtones that
+        // aren't harmonic (230, 297, 441 Hz); YIN read it as C#4, three semitones over the 230 Hz
+        // partial it sounds at, and every piano note came out off the band's harmony.
+        if (AnalyzeTrack("ff6.rsn", "ff6-314e") is not { } a) return;
+        Assert.Equal(58, a.Song.Tunings[0x26].BaseKey!.Value, 0.3);
+        // Two organ voices move together a third apart; the tune is the upper one (voice 1),
+        // not the stepwise line under it.
+        var melody = a.Sheet.Parts[0];
+        Assert.True(melody.IsMelody);
+        var voice1 = a.Notes.Tonal.First(c => c.Name == "Voice 1");
+        Assert.Equal(voice1.MidiChannel, melody.MidiChannel);
+    }
+
+    [Fact]
     public void SnowyMountainHighNoteRingsThroughTheEcho()
     {
         // Traverse, "A Snowy Mountain", bar 42: the strings stab E5/G#5 for 0.15 s (a sixteenth)

@@ -78,9 +78,15 @@ public sealed class SpcNoteExtractor
         {
             var reference = log.Samples.All.Where(s => s.BaseKey != null && s.Clarity >= 0.7).ToDictionary(s => s.Index, s => s.BaseKey!.Value);
             foreach (var s in log.Samples.All)
-                if (s.BaseKey is double loopKey && PlayedKey(log, s, loopKey) is double played
-                    && FitsBetter(log, s.Index, played, loopKey, reference))
+            {
+                if (s.BaseKey is not double loopKey) continue;
+                if (PlayedKey(log, s, loopKey) is double played && FitsBetter(log, s.Index, played, loopKey, reference))
                     keys[s.Index] = played;
+                // A pitch YIN wasn't sure of (an inharmonic hit) may be its loudest partial instead.
+                else if (s.Clarity is >= 0.7 and < UnsureClarity && PitchDetector.StrongestPartialKey(s, loopKey) is double partial
+                    && Math.Abs(partial - loopKey) >= 0.5 && PartialFits(log, s.Index, partial, loopKey, reference))
+                    keys[s.Index] = partial;
+            }
         }
         foreach (var s in log.Samples.All)
         {
@@ -113,6 +119,34 @@ public sealed class SpcNoteExtractor
     /// </summary>
     public static bool FitsBetter(VoiceLog log, int sample, double candidate, double current, IReadOnlyDictionary<int, double> reference)
     {
+        var (counts, _) = HarmonyMatches(log, sample, new[] { candidate, current }, reference);
+        return counts[0] >= 3 && counts[0] > counts[1] * 1.5;
+    }
+
+    /// <summary>
+    /// Whether a sample's loudest partial (<paramref name="partial"/>), heard as its pitch instead
+    /// of YIN's <paramref name="current"/>, is the reading that fits the band: of every whole
+    /// semitone YIN's pitch could be off by, the partial's must put the most of the sample's notes
+    /// on a pitch class another voice sounds, and at least <see cref="PartialShare"/> of them.
+    /// Two independent signs agreeing, the spectrum and the harmony: an inharmonic hit has many
+    /// partials, and some semitone shift always fits a little better by chance.
+    /// </summary>
+    public static bool PartialFits(VoiceLog log, int sample, double partial, double current, IReadOnlyDictionary<int, double> reference)
+    {
+        var keys = new List<double> { partial, current };
+        // Every other pitch class, keeping the fraction the partial has (rounding goes the same way).
+        for (int d = 1; d < 12; d++) keys.Add(partial + d);
+        var (counts, heard) = HarmonyMatches(log, sample, keys, reference);
+        return counts[0] >= 3 && counts[0] >= PartialShare * heard && counts[0] > counts[1] * PartialMargin
+            && counts.Skip(2).All(c => counts[0] > c);
+    }
+
+    /// <summary>
+    /// For each of <paramref name="keys"/> read as the sample's pitch, how many of its notes land on
+    /// a pitch class another voice is sounding at the time; and how many notes had one to land on.
+    /// </summary>
+    private static (int[] Counts, int Heard) HarmonyMatches(VoiceLog log, int sample, IReadOnlyList<double> keys, IReadOnlyDictionary<int, double> reference)
+    {
         // Every key-on with the note it plays and how long it lasts (to the voice's next key-on or key-off).
         var notes = new List<(int voice, int start, int end, int sample, double semis)>();
         for (int v = 0; v < 8; v++)
@@ -128,7 +162,8 @@ public sealed class SpcNoteExtractor
                 notes.Add((v, ons[i].Tick, end, ons[i].Sample, Semitones(ons[i].Pitch)));
             }
         }
-        int withCandidate = 0, withCurrent = 0;
+        var counts = new int[keys.Count];
+        int heard = 0;
         foreach (var n in notes.Where(n => n.sample == sample))
         {
             var around = new HashSet<int>();
@@ -137,13 +172,30 @@ public sealed class SpcNoteExtractor
                     && reference.TryGetValue(m.sample, out double k))
                     around.Add(Mod12((int)Math.Round(k + m.semis)));
             if (around.Count == 0) continue;
-            if (around.Contains(Mod12((int)Math.Round(candidate + n.semis)))) withCandidate++;
-            if (around.Contains(Mod12((int)Math.Round(current + n.semis)))) withCurrent++;
+            heard++;
+            for (int i = 0; i < keys.Count; i++)
+                if (around.Contains(Mod12((int)Math.Round(keys[i] + n.semis)))) counts[i]++;
         }
-        return withCandidate >= 3 && withCandidate > withCurrent * 1.5;
+        return (counts, heard);
     }
 
     private static int Mod12(int k) => ((k % 12) + 12) % 12;
+
+    /// <summary>Below this YIN clarity a sample's pitch is checked against its loudest partial.</summary>
+    public const double UnsureClarity = 0.9;
+
+    /// <summary>
+    /// Share of a sample's notes its loudest partial must put in harmony with the band to replace
+    /// YIN's pitch (Dancing Mad's piano: over four in ten, where YIN's reading fits a third).
+    /// </summary>
+    public const double PartialShare = 0.4;
+
+    /// <summary>
+    /// How much better than YIN's pitch the partial must fit. Readings a fourth, fifth or third
+    /// apart both fit a bass or a chord tone (Dancing Mad's piano fits 285 notes at A#3, 247 at
+    /// C#4); a closer race than this keeps YIN's (Chrono Trigger's 119 bass: 233 to 214).
+    /// </summary>
+    public const double PartialMargin = 1.1;
 
     /// <summary>Played pitch that differs from the loop's by at least this much (semitones) replaces it.</summary>
     public const double PlayedPitchMin = 0.3;
