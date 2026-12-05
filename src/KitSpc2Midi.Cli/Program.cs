@@ -24,6 +24,8 @@ using KitSpc2Midi.Core.Spc;
 //                                          balanced  = the same parts, with grace notes, slides, arpeggio chords;
 //                                          detailed  = every voice its own part, every ornament written out.
 //     --keep-voices / --keep-doubles / --keep-echoes / --no-chords   adjust the part merging (custom)
+//     --no-echo-hold / --echo-hold         write notes as long as the voice plays them, or as long as the
+//                                          echo keeps them sounding (default: held in readable and balanced)
 //     --meter N/D, --grid F, --units-per-beat N, --bar-offset N      force the time signature or grid
 //                                          (F in 1/60 s steps, as KitsuNeSF2Midi)
 //     --no-triplets, --no-swing, --no-realign, --arpeggios chord|last
@@ -85,7 +87,7 @@ bool useGameFile = true, leadWithMelody = true;
 var samplePicks = new List<string>();
 bool sheet = false, triplets = true, swing = true, realign = true, partFiles = false, strictSplit = false;
 double? timing = null;
-bool? keepDoubles = null, keepEchoes = null, chords = null, keepVoices = null;
+bool? keepDoubles = null, keepEchoes = null, chords = null, keepVoices = null, echoHold = null;
 string detail = "balanced", arpeggios = "", staffArg = "auto";
 double? gridFrames = null;
 int? unitsPerBeat = null, beatsPerBar = null, barOffset = null;
@@ -119,6 +121,8 @@ for (int i = 2; i < args.Length; i++)
         case "--keep-doubles": keepDoubles = true; break;
         case "--keep-echoes": keepEchoes = true; break;
         case "--no-chords": chords = false; break;
+        case "--no-echo-hold": echoHold = false; break;
+        case "--echo-hold": echoHold = true; break;
         case "--keep-voices": keepVoices = true; break;
         case "--loops": loops = Math.Clamp(int.Parse(args[++i], CultureInfo.InvariantCulture), 1, 16); break;
         case "--no-triplets": triplets = false; break;
@@ -420,6 +424,7 @@ ExportSettings Settings()
     if (keepDoubles == true) st.Arrange.DropDoubles = false;
     if (keepEchoes == true) st.Arrange.DropEchoes = false;
     if (chords == false) st.Arrange.MergeChords = false;
+    if (echoHold is bool eh) st.Arrange.HoldThroughEcho = eh;
     st.LeadWithMelody = leadWithMelody;
     st.Notation.AutoGrandStaff = staffArg != "single";
     st.Notation.GrandStaffSplit = splitAt;

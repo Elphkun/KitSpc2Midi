@@ -96,6 +96,8 @@
                   ToolTip.Tip="Many SNES songs fake an echo with a second voice playing the same notes a moment later. The MIDI keeps it." />
         <CheckBox Content="Merge voices that move together into chords" IsChecked="{Binding MergeChords}"
                   ToolTip.Tip="Voices with the same instrument that start their notes together become one part with chords." />
+        <CheckBox Content="Hold notes while the echo carries them" IsChecked="{Binding HoldThroughEcho}"
+                  ToolTip.Tip="SNES songs often cut a note short and let the echo (the chip's reverb) ring it on. On: such a note is written as long as it is heard, up to the next note. Off: as long as the voice plays it. The MIDI as played keeps the chip's lengths." />
         <CheckBox Content="Name parts by instrument" IsChecked="{Binding NameByInstrument}"
                   ToolTip.Tip="Off: parts keep their voice names, e.g. 'Voice 3 (Church Organ)'." />
         <CheckBox Content="Lead with the melody" IsChecked="{Binding LeadWithMelody}"

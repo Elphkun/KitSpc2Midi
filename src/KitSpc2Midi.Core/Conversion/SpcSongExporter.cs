@@ -151,6 +151,7 @@ public static class SpcSongExporter
         q.Parts.RemoveAll(p => s.SheetExclude.Contains(p.Name));
         RepeatMarks.Apply(q, a.Loop);
         if (s.LeadWithMelody) MelodyFinder.Apply(q, s.MelodyPart);
+        if (s.Arrange.HoldThroughEcho) EchoRing.Apply(q, a.Song.Log.Echo);
         foreach (var p in q.Parts)
             if (s.Staves.TryGetValue(p.Name, out var mode) || (p.SourceName != null && s.Staves.TryGetValue(p.SourceName, out mode))) p.Staff = mode;
         return a with { Notes = notes, Sheet = q, Arrangement = report, MidiEnd = midiEnd };

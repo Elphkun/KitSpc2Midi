@@ -127,7 +127,7 @@ public sealed class MainViewModel : Observable
     // 0 Readable, 1 Balanced, 2 Detailed, 3 Custom: the slider.
     private double _detail;
     private bool _grace = true, _articulations = true, _arpeggioLast = true, _autoGrand = true, _trills = true;
-    private bool _dropDoubles = true, _dropEchoes = true, _mergeChords = true, _byInstrument = true;
+    private bool _dropDoubles = true, _dropEchoes = true, _mergeChords = true, _byInstrument = true, _holdEcho = true;
     private bool _triplets = true, _swing = true, _realign = true, _keepRunsTogether = true;
     private int _splitAt = 3;
     private int _timing;
@@ -282,6 +282,7 @@ public sealed class MainViewModel : Observable
             DropEchoes = s.Arrange.DropEchoes;
             MergeChords = s.Arrange.MergeChords;
             NameByInstrument = s.Arrange.NameByInstrument;
+            HoldThroughEcho = s.Arrange.HoldThroughEcho;
             _applyingPreset = false;
             Schedule();
         }
@@ -306,6 +307,7 @@ public sealed class MainViewModel : Observable
     public bool DropEchoes { get => _dropEchoes; set => SetDetail(ref _dropEchoes, value); }
     public bool MergeChords { get => _mergeChords; set => SetDetail(ref _mergeChords, value); }
     public bool NameByInstrument { get => _byInstrument; set => SetDetail(ref _byInstrument, value); }
+    public bool HoldThroughEcho { get => _holdEcho; set => SetDetail(ref _holdEcho, value); }
     public string DynamicsText => Dynamics == 0 ? "off" : Dynamics == 1 ? "every change" : $"smoothed over {Dynamics} notes";
 
     private void SetDetail<T>(ref T field, T value, [CallerMemberName] string? name = null)
@@ -511,7 +513,7 @@ public sealed class MainViewModel : Observable
                 GrandStaffSplit = SplitKeys[Math.Clamp(SplitAt, 0, SplitKeys.Length - 1)],
                 GrandStaffBand = KeepRunsTogether ? 4 : 0,
             },
-            Arrange = new ArrangeOptions { DropDoubles = DropDoubles, DropEchoes = DropEchoes, MergeChords = MergeChords, NameByInstrument = NameByInstrument },
+            Arrange = new ArrangeOptions { DropDoubles = DropDoubles, DropEchoes = DropEchoes, MergeChords = MergeChords, NameByInstrument = NameByInstrument, HoldThroughEcho = HoldThroughEcho },
             WriteMidi = WriteMidi,
             WriteMusicXml = WriteMusicXml,
             WriteQuantizedMidi = WriteQuantizedMidi && WriteMusicXml,
