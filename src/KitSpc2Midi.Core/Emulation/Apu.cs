@@ -92,6 +92,11 @@ internal sealed class Apu : ISpcBus
         {
             Dsp.channel[ch].gain = dspRegs[(ch << 4) | 8] << 4;
             Dsp.channel[ch].adsrState = Dsp.channel[ch].gain > 0 ? 2 : 3;
+            // A key-on written just before the snapshot that hasn't sounded yet (still in KON, ENDX
+            // cleared, envelope at 0) would otherwise be lost: songs that are one sample started by
+            // the driver (Tuff E Nuff's "Jaleco Fanfare") came out silent. Issue it again.
+            if ((dspRegs[0x4c] & (1 << ch)) != 0 && (dspRegs[0x7c] & (1 << ch)) == 0 && dspRegs[(ch << 4) | 8] == 0)
+                Dsp.channel[ch].keyOn = true;
         }
     }
 

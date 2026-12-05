@@ -4,62 +4,104 @@ namespace KitSpc2Midi.Core.Conversion;
 
 /// <summary>
 /// Finds where an SPC song loops. SNES drivers loop by jumping back in their song data, so
-/// from the loop point on, the voices key on the same samples at the same pitches with the
-/// same spacing, pass after pass. The search works on the key-ons: the loop is the shortest
-/// repeat (in key-ons) whose repetition reaches furthest back from the end of the log.
+/// from the loop point on, the same samples are keyed on at the same pitches with the same
+/// spacing, pass after pass. The search works on the key-ons: for each candidate pass length P,
+/// it walks back from the end of the log while every key-on has a twin (same sample, same key)
+/// P later; the loop is the shortest P whose repetition reaches furthest back.
+/// Matching by time rather than by position in the list makes it robust to a driver landing a
+/// note a tick early or late, to chords whose key-ons come in a different order, and to drivers
+/// that hand out voices as notes come (which voice plays a note is not compared).
 /// </summary>
 public static class SpcLoopFinder
 {
     public const double MinLoopSeconds = 4;
     /// <summary>How long every voice must stay silent to count as the end of the song.</summary>
     public const double EndSilenceSeconds = 3;
-    /// <summary>Spacing between key-ons may differ by this many ticks (1 ms each) between passes.</summary>
-    private const int TimingSlack = 3;
+    /// <summary>
+    /// How far (ticks of 1 ms) a key-on may sit from where the previous pass puts it. Drivers run
+    /// on a timer of their own, so the same note can land a driver tick early or late, and some
+    /// (Samurai Shodown) carry a tempo remainder across the loop, so a pass drifts by ~35 ms.
+    /// </summary>
+    private const int TimingSlack = 40;
+    /// <summary>Key-ons this close to the end of the log may be cut off; the search starts before them.</summary>
+    private const double TailSeconds = 1;
+    /// <summary>A longer loop wins over a shorter one only if it reaches back this much further (ticks).</summary>
+    private const int ClearlyEarlier = 500;
 
-    private readonly record struct Event(int Tick, int Voice, int Sample, int Pitch);
+    private readonly record struct Event(int Tick, int Sample, int Key);
 
     public static LoopInfo Find(VoiceLog log)
     {
-        var events = new List<Event>();
-        for (int v = 0; v < 8; v++)
-            foreach (var k in log.KeyOns[v]) events.Add(new Event(k.Tick, v, k.Sample, k.Pitch));
-        events.Sort((a, b) => a.Tick != b.Tick ? a.Tick.CompareTo(b.Tick) : a.Voice.CompareTo(b.Voice));
-        if (events.Count < 8) return LoopInfo.NotFound;
-
-        // A song that stops: every voice silent for a few seconds after the last sound.
+        // A song that stops: every voice silent for a few seconds after the last sound. Checked
+        // before anything else, so short jingles with only a handful of key-ons are found too.
         int lastSound = LastSoundTick(log);
         if (lastSound < 0) return LoopInfo.NotFound;
         if ((log.Ticks - 1 - lastSound) * VoiceLog.TickSeconds >= EndSilenceSeconds)
             return new LoopInfo(LoopKind.Ends, 0, 0, (lastSound + 1) * VoiceLog.TickSeconds);
 
-        int n = events.Count;
-        // The last few key-ons may be cut off by the end of the log; leave them out.
-        int last = n - 2;
-        bool Match(int i, int d)
+        var events = new List<Event>();
+        for (int v = 0; v < 8; v++)
+            foreach (var k in log.KeyOns[v])
+                events.Add(new Event(k.Tick, k.Sample, k.Pitch <= 0 ? -999 : (int)Math.Round(48 * Math.Log2(k.Pitch / 4096.0))));
+        events.Sort((a, b) => a.Tick.CompareTo(b.Tick));
+        if (events.Count < 8) return LoopInfo.NotFound;
+
+        // Where each (sample, key) is keyed on, for finding a key-on's twin one pass later.
+        var at = events.GroupBy(e => (e.Sample, e.Key)).ToDictionary(g => g.Key, g => g.Select(e => e.Tick).ToArray());
+        bool HasTwin(Event e, int period)
         {
-            var a = events[i]; var b = events[i + d];
-            if (a.Voice != b.Voice || a.Sample != b.Sample || a.Pitch != b.Pitch) return false;
-            int gapA = events[i + 1].Tick - a.Tick, gapB = events[i + d + 1].Tick - b.Tick;
-            return Math.Abs(gapA - gapB) <= TimingSlack;
+            var ticks = at[(e.Sample, e.Key)];
+            int i = Array.BinarySearch(ticks, e.Tick + period - TimingSlack);
+            if (i < 0) i = ~i;
+            return i < ticks.Length && ticks[i] <= e.Tick + period + TimingSlack;
         }
 
-        int bestD = 0, bestStart = int.MaxValue;
-        double minTicks = MinLoopSeconds / VoiceLog.TickSeconds;
-        for (int d = 1; d <= n / 2; d++)
+        // The last key-ons may be cut off by the end of the log; leave them out.
+        int tailTick = log.Ticks - (int)(TailSeconds / VoiceLog.TickSeconds);
+        int last = events.Count - 1;
+        while (last > 0 && events[last].Tick >= tailTick) last--;
+        if (last < 8) return LoopInfo.NotFound;
+
+        int minTicks = (int)(MinLoopSeconds / VoiceLog.TickSeconds);
+        int bestPeriod = 0, bestStart = int.MaxValue;
+        var tried = new List<int>();
+        for (int d = 1; d <= last; d++)
         {
-            int i = last - d;
-            if (i < 0) break;
-            while (i >= 0 && Match(i, d)) i--;
-            int start = i + 1;
-            int cover = last - d - start + 1;        // key-ons that repeat
-            if (cover < d) continue;                   // not even one whole pass repeats
-            if (events[start + d].Tick - events[start].Tick < minTicks) continue;
-            // Prefer the shorter loop unless a longer one reaches clearly further back.
-            if (start < bestStart - 8) { bestD = d; bestStart = start; }
+            // Candidate pass lengths: from the last key-on back to an earlier one of the same sound.
+            var e = events[last - d];
+            if (e.Sample != events[last].Sample || e.Key != events[last].Key) continue;
+            int period = events[last].Tick - e.Tick;
+            if (period < minTicks) continue;
+            if (2 * period > events[last].Tick) break;      // no room for a whole pass to repeat
+            if (tried.Any(p => Math.Abs(p - period) <= TimingSlack)) continue;
+            tried.Add(period);
+
+            // Walk back from the last key-on that has room for a twin.
+            int i = last;
+            while (i >= 0 && events[i].Tick + period > events[last].Tick + TimingSlack) i--;
+            int lastChecked = i;
+            while (i >= 0 && HasTwin(events[i], period)) i--;
+            if (i == lastChecked) continue;
+            int start = events[i + 1].Tick;
+            // The other way round too: every key-on in the later passes must have a twin one pass
+            // earlier. Otherwise an intro that plays only some of the loop's notes (drums alone,
+            // say) would count as part of the loop.
+            int j = last;
+            while (j >= 0 && events[j].Tick - period >= start - TimingSlack && HasTwin(events[j], -period)) j--;
+            if (j >= 0 && events[j].Tick - period >= start - TimingSlack)
+            {
+                int bound = events[j].Tick - period + TimingSlack + 1;
+                int k = i + 1;
+                while (k <= lastChecked && events[k].Tick < bound) k++;
+                if (k > lastChecked) continue;
+                start = events[k].Tick;
+            }
+            if (events[lastChecked].Tick - start < period - TimingSlack) continue; // not even one whole pass repeats
+            if (start < bestStart - ClearlyEarlier) { bestPeriod = period; bestStart = start; }
         }
-        if (bestD == 0) return LoopInfo.NotFound;
-        double s = events[bestStart].Tick * VoiceLog.TickSeconds;
-        double len = (events[bestStart + bestD].Tick - events[bestStart].Tick) * VoiceLog.TickSeconds;
+        if (bestPeriod == 0) return LoopInfo.NotFound;
+        double s = bestStart * VoiceLog.TickSeconds;
+        double len = bestPeriod * VoiceLog.TickSeconds;
         return new LoopInfo(LoopKind.Loops, s, len, s + len);
     }
 
