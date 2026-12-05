@@ -19,6 +19,15 @@ public class LibraryTests
         return SpcSongExporter.Analyze(SpcFile.Load(path), settings);
     }
 
+    /// <summary>A song inside a game's archive (e.g. "wl.rsn", "wl-03"), or null when it isn't there.</summary>
+    private static SpcAnalysis? AnalyzeTrack(string archive, string track)
+    {
+        if (SongTests.Find(archive) is not string path) return null;
+        var settings = new ExportSettings();
+        settings.ApplyDetail(DetailLevel.Balanced);
+        return SpcSongExporter.Analyze(SpcSources.Pick(SpcSources.Expand(path), track).Load(), settings);
+    }
+
     private static void AssertLoop(SpcAnalysis a, double intro, double length, double slack = 0.25)
     {
         Assert.Equal(LoopKind.Loops, a.Loop.Kind);
@@ -108,5 +117,24 @@ public class LibraryTests
         var notes = a.Song.Notes.Tonal.SelectMany(c => c.Notes).ToList();
         Assert.InRange(notes.Count, 6, 10);
         Assert.All(notes, n => Assert.True(n.End - n.Start > 5, $"note {n.Start:F2}-{n.End:F2}"));
+    }
+
+    [Fact]
+    public void WeaponLordPlays()
+    {
+        // WeaponLord keeps its driver's TCALL vectors in the RAM at $FFC0 with the IPL ROM
+        // unmapped; restoring the file's (zeroed) extra-RAM block there stopped the song dead.
+        if (AnalyzeTrack("wl.rsn", "wl-03") is not { } a) return;
+        AssertLoop(a, 0.4, 93.1);
+        Assert.True(a.Song.Notes.Tonal.Sum(c => c.Notes.Count) > 1000);
+    }
+
+    [Fact]
+    public void DancingMadFinaleLoopsWhenPlayedPastItsTag()
+    {
+        // Final Fantasy VI, "Dancing Mad" part 5: a 153 s loop. The tag (313 s) is the intro and
+        // two passes, so the search has to play a little past it.
+        if (AnalyzeTrack("ff6.rsn", "ff6-314e") is not { } a) return;
+        AssertLoop(a, 18.0, 152.9, slack: 0.5);
     }
 }
