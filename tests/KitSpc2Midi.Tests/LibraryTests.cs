@@ -384,4 +384,31 @@ public class LibraryTests
         // The other bass, whose notes do reach its loop, keeps the pitch it had.
         Assert.Equal(33, a.Song.Tunings[0x0C].BaseKey!.Value, 0.25);
     }
+
+    [Fact]
+    public void SnowyMountainHighNoteRingsThroughTheEcho()
+    {
+        // Traverse, "A Snowy Mountain", bar 42: the strings stab E5/G#5 for 0.15 s (a sixteenth)
+        // and the voice stops, but the echo (75 % feedback at nearly the main volume) rings it on
+        // into the next chord. Readable and Balanced hold it to the end of the bar; Detailed and
+        // the MIDI as played keep the chip's sixteenth.
+        if (SongTests.Find("tsp.rsn") is not string path) return;
+        var src = SpcSources.Pick(SpcSources.Expand(path), "tsp-63");
+        var settings = new ExportSettings();
+        settings.ApplyDetail(DetailLevel.Balanced);
+        var a = SpcSongExporter.Analyze(src.Load(), settings);
+        Assert.True(a.Song.Log.Echo.RingSeconds(0, (int)(74.84 / VoiceLog.TickSeconds)) > 0.3);
+        List<QNote> High(SpcAnalysis x) => x.Sheet.Parts.Where(p => !p.IsDrums).SelectMany(p => p.Notes)
+            .Where(n => x.Sheet.BarNumber(n.Start) == 42 && n.Keys.Max() == 80).ToList();
+        var held = Assert.Single(High(a));
+        Assert.Equal(498, held.Start);
+        Assert.Equal(504, held.End);   // to the end of the bar
+
+        settings.ApplyDetail(DetailLevel.Detailed);
+        var detailed = SpcSongExporter.Requantize(a, settings);
+        Assert.All(High(detailed), n => Assert.Equal(1, n.Length));   // voices 1 and 4 both play it
+        // The chip's note itself is untouched.
+        var raw = a.Song.Voices[0].Notes.Single(n => n.Start > 74.6 && n.Start < 74.8);
+        Assert.InRange(raw.End - raw.Start, 0.14, 0.16);
+    }
 }

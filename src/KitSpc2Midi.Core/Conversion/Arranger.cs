@@ -13,11 +13,13 @@ public sealed class ArrangeOptions
     public bool MergeChords { get; set; } = true;
     /// <summary>Name parts after their instrument ("Church Organ") instead of the voice ("Voice 3").</summary>
     public bool NameByInstrument { get; set; } = true;
+    /// <summary>Hold a note for as long as the echo keeps it sounding (see <see cref="EchoRing"/>).</summary>
+    public bool HoldThroughEcho { get; set; } = true;
 
     public static ArrangeOptions Readable => new();
     public static ArrangeOptions Balanced => new();
     /// <summary>Every voice its own part, nothing left out.</summary>
-    public static ArrangeOptions Detailed => new() { DropDoubles = false, DropEchoes = false, MergeChords = false, NameByInstrument = false };
+    public static ArrangeOptions Detailed => new() { DropDoubles = false, DropEchoes = false, MergeChords = false, NameByInstrument = false, HoldThroughEcho = false };
 }
 
 /// <summary>What the arranger did, for the summary.</summary>
