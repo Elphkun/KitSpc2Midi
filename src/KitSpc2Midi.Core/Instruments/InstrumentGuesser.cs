@@ -60,6 +60,7 @@ public static class InstrumentGuesser
             if (result.ContainsKey(s.Index)) continue;
             result[s.Index] = Guess(s, features[s.Index], usedDrumKeys, reserve: true);
         }
+        OrganPedals(result, features);
         return result;
     }
 
@@ -89,11 +90,21 @@ public static class InstrumentGuesser
         bool pure = f.Fundamental >= 0.8;
         bool hollow = f.OddEvenRatio >= 4 && f.Brightness >= 1.8;
         bool bright = f.Brightness >= 3.5;
+        // A synthetic wave: a loop of a cycle or two that starts at once. Organ pipes, squares and
+        // saws are stored that way; recorded instruments keep their attack before the loop (a
+        // pluck, a bow stroke) or loop a long stretch so the tone keeps moving (ensembles).
+        bool singleCycle = s.Loops && f.LoopPeriods is > 0 and <= 4.5 && f.PreLoopPeriods <= 2.5;
+        bool longLoop = f.LoopPeriods >= 20;
+        // Organ: a synthetic wave that holds dead steady (no vibrato) from the first moment.
+        bool organ = singleCycle && f.HeldLevel >= 0.9 && f.AttackSeconds < 0.03 && f.Vibrato < 0.2 && !bright;
 
         if (median < 48)
         {
             if (decays) return Tonal(33, "low, plucked");
-            if (hollow || bright) return Tonal(38, "low, sustained, buzzy");
+            // Pure: the flue pipe of an organ pedal. With harmonics, the same kind of wave is a synth bass.
+            if (organ && pure) return Tonal(19, "low, steady pure single-cycle tone: organ pedal");
+            if (hollow || bright || singleCycle) return Tonal(38, singleCycle ? "low, synthetic wave" : "low, sustained, buzzy");
+            if (f.PreLoopPeriods > 2.5) return Tonal(33, "low, plucked attack then held");
             return Tonal(32, "low, sustained");
         }
         if (decays)
@@ -107,14 +118,38 @@ public static class InstrumentGuesser
             if (pure) return Tonal(89, "slow attack, soft tone");
             return Tonal(48, "slow attack, sustained");
         }
-        // A pure tone that starts at once and holds dead steady (no vibrato) is an organ flue pipe; with vibrato or a soft start, a flute.
-        if (pure && held && f.HeldLevel >= 0.9 && f.AttackSeconds < 0.015 && f.Vibrato < 0.2) return Tonal(19, "sustained, pure, steady: organ-like");
+        if (organ && pure) return Tonal(19, "sustained, pure, steady single-cycle wave: organ-like");
         if (pure) return Tonal(73, "sustained, nearly pure tone");
         if (hollow) return Tonal(median >= 72 ? 80 : 71, "sustained, hollow (odd harmonics)");
-        if (held && f.HeldLevel >= 0.9 && !bright) return Tonal(19, "sustained, held flat, organ-like");
+        if (singleCycle && held) return Tonal(16, "sustained single-cycle wave with harmonics: drawbar organ");
         if (bright) return Tonal(median >= 66 ? 56 : 61, "sustained, bright");
-        if (held) return Tonal(19, "sustained, held flat");
+        if (longLoop) return Tonal(48, "sustained, long moving loop: ensemble");
+        if (held) return Tonal(48, "sustained, recorded attack");
         return Tonal(48, "sustained");
+    }
+
+    /// <summary>
+    /// In a song led by organ (most tonal key-ons on organ samples), a low sample that holds
+    /// steady without dying away is the organ's pedal, not a bass guitar.
+    /// </summary>
+    private static void OrganPedals(Dictionary<int, SampleInstrument> result, IReadOnlyDictionary<int, SampleFeatures> features)
+    {
+        int tonal = 0, organ = 0;
+        foreach (var (i, inst) in result)
+        {
+            if (inst.IsDrum) continue;
+            int uses = features[i].Uses;
+            tonal += uses;
+            if (inst.Program is >= 16 and <= 20) organ += uses;
+        }
+        if (tonal == 0 || organ * 2 < tonal) return;
+        foreach (var (i, inst) in result.ToList())
+        {
+            var f = features[i];
+            if (inst.FromLibrary || inst.IsDrum || inst.Program is not (32 or 33 or 38) || f.MedianKey is not < 48) continue;
+            if (f.HeldLevel is not >= 0.9 || f.Vibrato >= 0.2 || !f.Loops) continue;
+            result[i] = inst with { Program = 19, Name = GeneralMidi.ProgramName(19), Reason = "low, held steady in an organ-led song: organ pedal" };
+        }
     }
 
     /// <summary>A General MIDI drum key for an unpitched sample, kept distinct from keys already used.</summary>

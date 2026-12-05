@@ -64,8 +64,11 @@ internal sealed class Apu : ISpcBus
         Array.Copy(ram, Ram, 0x10000);
         int control = ram[0xf1];
         romReadable = (control & 0x80) != 0;
-        // The ROM area holds the IPL ROM's shadow RAM; when the ROM is mapped in, RAM keeps what the file saved there.
-        if (iplRam.Length == 64) Array.Copy(iplRam, 0, Ram, 0xffc0, 64);
+        // The file's "extra RAM" is what lies under the IPL ROM while the ROM is mapped in: only
+        // then does it replace the RAM image at $FFC0. With the ROM unmapped, the RAM image there
+        // is the real RAM, and drivers keep code or TCALL vectors in it (Clay Fighter and
+        // WeaponLord stopped dead when it was overwritten with the extra RAM's zeros).
+        if (romReadable && iplRam.Length == 64) Array.Copy(iplRam, 0, Ram, 0xffc0, 64);
         for (int i = 0; i < 3; i++)
         {
             timer[i].enabled = (control & (1 << i)) != 0;
@@ -92,6 +95,11 @@ internal sealed class Apu : ISpcBus
         {
             Dsp.channel[ch].gain = dspRegs[(ch << 4) | 8] << 4;
             Dsp.channel[ch].adsrState = Dsp.channel[ch].gain > 0 ? 2 : 3;
+            // A key-on written just before the snapshot that hasn't sounded yet (still in KON, ENDX
+            // cleared, envelope at 0) would otherwise be lost: songs that are one sample started by
+            // the driver (Tuff E Nuff's "Jaleco Fanfare") came out silent. Issue it again.
+            if ((dspRegs[0x4c] & (1 << ch)) != 0 && (dspRegs[0x7c] & (1 << ch)) == 0 && dspRegs[(ch << 4) | 8] == 0)
+                Dsp.channel[ch].keyOn = true;
         }
     }
 

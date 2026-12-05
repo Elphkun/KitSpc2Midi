@@ -97,13 +97,16 @@ public static class Arranger
 
         // Name parts by instrument (numbering repeats), or keep voice names with the instrument added.
         var named = new List<TonalChannel>();
-        var counts = parts.GroupBy(p => p.Program).ToDictionary(g => g.Key, g => g.Count());
+        var pedals = o.NameByInstrument ? parts.Where(p => IsPedal(p, parts)).ToHashSet() : new HashSet<TonalChannel>();
+        var counts = parts.Where(p => !pedals.Contains(p)).GroupBy(p => p.Program).ToDictionary(g => g.Key, g => g.Count());
         var seen = new Dictionary<int, int>();
         foreach (var p in parts)
         {
             string inst = GeneralMidi.ProgramName(p.Program);
             string name;
-            if (o.NameByInstrument)
+            // An organ's bass line under its other organ parts is the pedal: name it so.
+            if (pedals.Contains(p)) name = $"{inst} (pedal)";
+            else if (o.NameByInstrument)
             {
                 seen[p.Program] = seen.GetValueOrDefault(p.Program) + 1;
                 name = counts[p.Program] > 1 ? $"{inst} {seen[p.Program]}" : inst;
@@ -116,6 +119,22 @@ public static class Arranger
         result.Tonal.AddRange(named);
         result.Drums.AddRange(notes.Drums);
         return (result, report);
+    }
+
+    /// <summary>An organ part that lies below every other part with its program (median key under C3).</summary>
+    private static bool IsPedal(TonalChannel p, List<TonalChannel> parts)
+    {
+        if (p.Program is < 16 or > 20) return false;
+        var others = parts.Where(q => q != p && q.Program == p.Program && q.Notes.Count > 0).ToList();
+        if (others.Count == 0 || p.Notes.Count == 0) return false;
+        int median = MedianKey(p);
+        return median < 48 && others.All(q => MedianKey(q) >= median + 12);
+    }
+
+    private static int MedianKey(TonalChannel c)
+    {
+        var keys = c.Notes.Select(n => n.Key).OrderBy(k => k).ToList();
+        return keys[keys.Count / 2];
     }
 
     /// <summary>Share of <paramref name="a"/>'s notes that <paramref name="b"/> also plays, <paramref name="delay"/> seconds earlier.</summary>

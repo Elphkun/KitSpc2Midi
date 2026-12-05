@@ -20,6 +20,12 @@ public sealed class ExtractionOptions
     public bool SnapTuning { get; init; } = true;
     /// <summary>A pitch change this soon after a key-on (ticks of 1 ms) is the driver finishing the key-on, not a new note.</summary>
     public int SettleTicks { get; init; } = 8;
+    /// <summary>
+    /// How long (ticks of 1 ms) a keyed-on voice may stay below <see cref="SilenceLevel"/> while its
+    /// envelope rises before the key-on counts as silent. Slow ADSR/GAIN attacks (pads, drones)
+    /// take hundreds of ms to become audible.
+    /// </summary>
+    public int MaxRiseTicks { get; init; } = 3000;
 }
 
 /// <summary>The key a sample sounds at, after any tuning correction.</summary>
@@ -94,7 +100,9 @@ public sealed class SpcNoteExtractor
         var notes = new List<ExtractedNote>();
         var samples = new List<int>();
         var states = log.States[v];
-        var keyOnAt = log.KeyOns[v].ToDictionary(k => k.Tick, k => k);
+        // Two key-ons can land in one tick (a driver re-keying a voice at once); the later one sounds.
+        var keyOnAt = new Dictionary<int, KeyOn>();
+        foreach (var k in log.KeyOns[v]) keyOnAt[k.Tick] = k;
         var keyOffAt = new HashSet<int>(log.KeyOffs[v]);
         const double dt = VoiceLog.TickSeconds;
         int noiseTicks = 0, soundingTicks = 0;
@@ -102,10 +110,12 @@ public sealed class SpcNoteExtractor
         ExtractedNote? cur = null;
         int curSample = -1, startTick = 0, lastVol = -1;
         double lastPitch = 0;
+        bool heard = false;
 
         void Close(int tick)
         {
             if (cur == null) return;
+            if (!heard) { cur = null; return; } // keyed on but never rose above silence: no note
             cur.End = tick * dt;
             if (cur.End > cur.Start && cur.Points.Count > 0)
             {
@@ -141,15 +151,17 @@ public sealed class SpcNoteExtractor
                 Close(t);
                 cur = new ExtractedNote { Start = t * dt };
                 curSample = keyOnAt[t].Sample;
-                startTick = t; lastVol = -1;
+                startTick = t; lastVol = -1; heard = false;
                 lastPitch = PitchOf(s);
             }
             if (cur == null) continue;
 
             if (keyOffAt.Contains(t)) { Close(t); continue; }
-            // Give the attack a couple of ticks to rise from zero before deciding the voice is silent.
+            // Give the attack time to rise from zero before deciding the voice is silent: a couple of
+            // ticks normally, longer for a slow attack that hasn't been heard yet.
             bool silent = s.Level / max < _o.SilenceLevel;
-            if (silent && t - startTick > 2) { Close(t); continue; }
+            if (!silent) heard = true;
+            if (silent && t - startTick > 2 && (heard || t - startTick > _o.MaxRiseTicks)) { Close(t); continue; }
 
             if (s.Noise) noiseTicks++;
             soundingTicks++;

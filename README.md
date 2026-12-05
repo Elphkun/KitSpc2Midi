@@ -71,7 +71,14 @@ spc2midi info    <file.spc|file.rsn> [--track N|name]   tags, and each sample: p
 spc2midi library <file.spc|file.rsn|folder> [--out file.json]   starter library file with the guesses filled in
 spc2midi notes   <file.spc|file.rsn> [--track N|name] [--seconds S] [--voice N]
 spc2midi wav     <file.spc|file.rsn> [--track N|name] [--seconds S] [--out file.wav]
+spc2midi report  <file.spc|file.rsn|folder> [--csv out.csv]   one line per song: loop, tempo, meter, grid fit, voices, instruments
 ```
+
+`report` runs every song it finds (archives included, in parallel) and prints its loop (or
+where it ends), tempo, time signature, beat-grid fit, voice and note counts and the instrument
+each voice was given, plus a summary: how many songs loop, how many fit the grid, which threw.
+`--csv` writes the same table for a spreadsheet. It's the tool for checking a change across a
+whole library.
 
 `--sheet` also writes `<name>.musicxml` and `<name> (quantized).mid`. With loop finding (the
 default), a song plays until it loops; `--seconds` sets the length when no loop is found.

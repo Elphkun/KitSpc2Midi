@@ -55,12 +55,13 @@ public class ScoreTests
         // The echo of the chord voices (voice 6, 192 ms late) and the copies are left out.
         Assert.Contains(a.Arrangement.Dropped, d => d.StartsWith("Voice 6 echoes"));
         Assert.Contains(a.Arrangement.Dropped, d => d.StartsWith("Voice 5 echoes"));
-        Assert.Contains(a.Arrangement.Dropped, d => d.StartsWith("Voice 1 doubles"));
+        Assert.Contains(a.Arrangement.Dropped, d => d is "Voice 1 doubles Voice 2" or "Voice 2 doubles Voice 1");
 
         // The bass lands on beats (not a sixteenth off, as before the realign).
         var q = a.Sheet;
         var g = q.Grid;
-        var bass = q.Parts.Single(p => p.Name == "Acoustic Bass");
+        // The bass is the organ's pedal (a pure single-cycle wave held steady), in a part of its own.
+        var bass = q.Parts.Single(p => p.Name == "Church Organ (pedal)");
         double onBeat = bass.Notes.Count(n => ((n.Start - g.BarPhase) % g.UnitsPerBeat + g.UnitsPerBeat) % g.UnitsPerBeat == 0) / (double)bass.Notes.Count;
         Assert.True(onBeat > 0.95, $"only {onBeat:P0} of bass notes on the beat");
         // A deep bass line gets one bass staff, not a grand staff with an empty treble.
