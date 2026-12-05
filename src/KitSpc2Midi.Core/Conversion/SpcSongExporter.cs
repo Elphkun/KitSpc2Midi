@@ -79,7 +79,8 @@ public static class SpcSongExporter
     /// <summary>Play a song and work out its notes, loop and score.</summary>
     public static SpcAnalysis Analyze(SpcFile spc, ExportSettings s)
     {
-        double seconds = s.DetectLoop ? Math.Max(ExportSettings.SearchSeconds, spc.PlaySeconds + 10) : s.Seconds;
+        // The tag is usually the intro and two passes; play a little past it so the second pass is whole.
+        double seconds = s.DetectLoop ? Math.Max(ExportSettings.SearchSeconds, spc.PlaySeconds * 1.1 + 15) : s.Seconds;
         var log = SpcPlayer.Play(spc, seconds);
         var loop = s.DetectLoop ? SpcLoopFinder.Find(log) : LoopInfo.NotFound;
         var song = new SpcMidiConverter(s.Midi).ExtractNotes(log);

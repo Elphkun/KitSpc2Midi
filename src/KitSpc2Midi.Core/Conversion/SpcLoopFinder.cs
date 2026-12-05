@@ -65,14 +65,25 @@ public static class SpcLoopFinder
         int minTicks = (int)(MinLoopSeconds / VoiceLog.TickSeconds);
         int bestPeriod = 0, bestStart = int.MaxValue;
         var tried = new List<int>();
-        for (int d = 1; d <= last; d++)
+        // Candidate pass lengths: from one of the last key-ons back to an earlier one of the same
+        // sound. Several anchors, since the very last key-on may be one whose pitch never repeats
+        // (a random or swept effect, Battle Cars). Shortest first: a longer loop must reach
+        // clearly further back to win.
+        var anchors = new List<int>();
+        for (int a = last; a >= 0 && anchors.Count < 6 && last - a < 64; a--)
+            if (!anchors.Any(x => events[x].Sample == events[a].Sample && events[x].Key == events[a].Key)) anchors.Add(a);
+        var candidates = new List<int>();
+        foreach (int a in anchors)
+            for (int b = a - 1; b >= 0; b--)
+            {
+                if (events[b].Sample != events[a].Sample || events[b].Key != events[a].Key) continue;
+                int period = events[a].Tick - events[b].Tick;
+                if (period < minTicks) continue;
+                if (2 * period > events[last].Tick) break;      // no room for a whole pass to repeat
+                candidates.Add(period);
+            }
+        foreach (int period in candidates.OrderBy(p => p))
         {
-            // Candidate pass lengths: from the last key-on back to an earlier one of the same sound.
-            var e = events[last - d];
-            if (e.Sample != events[last].Sample || e.Key != events[last].Key) continue;
-            int period = events[last].Tick - e.Tick;
-            if (period < minTicks) continue;
-            if (2 * period > events[last].Tick) break;      // no room for a whole pass to repeat
             if (tried.Any(p => Math.Abs(p - period) <= TimingSlack)) continue;
             tried.Add(period);
 
@@ -80,9 +91,12 @@ public static class SpcLoopFinder
             int i = last;
             while (i >= 0 && events[i].Tick + period > events[last].Tick + TimingSlack) i--;
             int lastChecked = i;
-            while (i >= 0 && HasTwin(events[i], period)) i--;
-            if (i == lastChecked) continue;
-            int start = events[i + 1].Tick;
+            if (lastChecked < 0) continue;
+            int first = lastChecked;
+            while (first >= 0 && HasTwin(events[first], period)) first--;
+            first++;
+            if (first > lastChecked) continue;
+            int start = events[first].Tick;
             // The other way round too: every key-on in the later passes must have a twin one pass
             // earlier. Otherwise an intro that plays only some of the loop's notes (drums alone,
             // say) would count as part of the loop.
@@ -91,7 +105,7 @@ public static class SpcLoopFinder
             if (j >= 0 && events[j].Tick - period >= start - TimingSlack)
             {
                 int bound = events[j].Tick - period + TimingSlack + 1;
-                int k = i + 1;
+                int k = first;
                 while (k <= lastChecked && events[k].Tick < bound) k++;
                 if (k > lastChecked) continue;
                 start = events[k].Tick;
