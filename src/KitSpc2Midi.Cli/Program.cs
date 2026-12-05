@@ -38,6 +38,10 @@ using KitSpc2Midi.Core.Spc;
 // Libraries load from "library" next to the program, then %APPDATA%\KitSPC2MIDI\library, then --library.
 //   spc2midi notes   <file.spc> [--seconds S] [--voice N]   the notes found, voice by voice
 //   spc2midi wav     <file.spc> [--seconds S] [--out file.wav]  the emulated audio, to check against a player
+//   spc2midi report  <file.spc|file.rsn|folder> [--csv out.csv]
+//     One line per song (every SPC, and every track in archives, folders searched): loop, tempo,
+//     time signature, beat-grid fit, voices, notes and the instrument each voice was given.
+//     Songs are worked on in parallel; a song that throws is reported, not fatal.
 // Voices are numbered from 1.
 // Anywhere an SPC goes, an .rsn file works too (a game's SPCs packed as a RAR archive; .rar, .zip
 // and .7z open the same way), and folders are searched for both. convert and library take every
@@ -47,7 +51,7 @@ using KitSpc2Midi.Core.Spc;
 
 if (args.Length < 2)
 {
-    Console.Error.WriteLine("Usage: spc2midi <convert|info|notes|library|wav> <file.spc|file.rsn|folder> [--track N|name] [--seconds S] [--out path] [--voice N] [--no-bend] [--no-expression] [--no-snap]");
+    Console.Error.WriteLine("Usage: spc2midi <convert|info|notes|library|wav|report> <file.spc|file.rsn|folder> [--track N|name] [--seconds S] [--out path] [--voice N] [--no-bend] [--no-expression] [--no-snap]");
     return 1;
 }
 
@@ -56,6 +60,7 @@ string path = args[1];
 double? secondsArg = null;
 string? outPath = null;
 string? trackArg = null;
+string? csvPath = null;
 int? voiceArg = null;
 bool bend = true, expression = true, snap = true, piano = false, keepDrums = false, soundfont = false;
 var libraryPaths = new List<string>();
@@ -74,6 +79,7 @@ for (int i = 2; i < args.Length; i++)
     {
         case "--seconds": secondsArg = double.Parse(args[++i], CultureInfo.InvariantCulture); break;
         case "--out": outPath = args[++i]; break;
+        case "--csv": csvPath = args[++i]; break;
         case "--track": trackArg = args[++i]; break;
         case "--voice": voiceArg = int.Parse(args[++i]) - 1; break;
         case "--no-bend": bend = false; break;
@@ -181,7 +187,7 @@ try
                     Console.WriteLine($"  {s.Index:X2}  {s.Pcm.Length,6} samples, {(s.Loops ? $"loops at {s.LoopStart}" : "one-shot"),-16} {f.Uses,5} key-ons  {pitch}");
                     Console.WriteLine($"      -> {inst.Describe()}{(inst.FromLibrary ? $" (library: {inst.Name})" : $" (guess: {inst.Reason})")}");
                     string held = f.HeldLevel is double h ? $"{h:P0}" : "-";
-                    Console.WriteLine($"      attack {f.AttackSeconds * 1000:F0} ms, held {held}, vibrato {f.Vibrato:P0}, note {f.NoteSeconds:F2} s, fundamental {f.Fundamental:P0}, brightness {f.Brightness:F1}, odd/even {f.OddEvenRatio:F1}, {f.CrossingsPerSecond:F0} crossings/s, median key {(f.MedianKey is int mk ? NoteName(mk) : "-")}");
+                    Console.WriteLine($"      attack {f.AttackSeconds * 1000:F0} ms, held {held}, vibrato {f.Vibrato:P0}, note {f.NoteSeconds:F2} s, fundamental {f.Fundamental:P0}, brightness {f.Brightness:F1}, odd/even {f.OddEvenRatio:F1}, {f.CrossingsPerSecond:F0} crossings/s, loop {f.LoopPeriods:F1} periods after {f.PreLoopPeriods:F1}, median key {(f.MedianKey is int mk ? NoteName(mk) : "-")}");
                     Console.WriteLine($"      fingerprint {s.Hash}");
                 }
                 Console.WriteLine();
@@ -239,6 +245,33 @@ try
                         var n = vn.Notes[i];
                         Console.WriteLine($"  {n.Start,8:F3}-{n.End,8:F3}  {NoteName(n.Key),-4} vol {n.PeakVolume,2}  sample {vn.NoteSamples[i]:X2}  {n.Points.Count} points");
                     }
+                }
+                return 0;
+            }
+        case "report":
+            {
+                var sources = SpcSources.Expand(path);
+                if (trackArg != null) sources = new List<SpcSource> { SpcSources.Pick(sources, trackArg) };
+                if (sources.Count == 0) { Console.Error.WriteLine($"No SPC files in {path}"); return 1; }
+                var settings = Settings();
+                var rows = new SongReport.Row[sources.Count];
+                int done = 0;
+                Parallel.For(0, sources.Count, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, i =>
+                {
+                    rows[i] = SongReport.Run(sources[i], settings);
+                    int d = Interlocked.Increment(ref done);
+                    Console.Error.Write($"\r{d}/{sources.Count}");
+                });
+                Console.Error.WriteLine();
+                Console.WriteLine(SongReport.Header());
+                foreach (var r in rows) Console.WriteLine(r.Line());
+                Console.WriteLine();
+                Console.WriteLine(SongReport.Summary(rows));
+                if (csvPath != null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(csvPath))!);
+                    File.WriteAllLines(csvPath, new[] { SongReport.CsvHeader }.Concat(rows.Select(r => r.Csv())));
+                    Console.WriteLine($"Wrote {csvPath}");
                 }
                 return 0;
             }
