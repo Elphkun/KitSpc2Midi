@@ -41,15 +41,22 @@ KitsuNeSF2Midi (`Notation/`, `Midi/`) is already carried over for that.
 ## Command line
 
 ```
-spc2midi convert <file.spc|folder> [--seconds S] [--out file.mid|folder] [--no-bend] [--no-expression] [--no-snap]
+spc2midi convert <file.spc|file.rsn|folder> [--track N|name] [--seconds S] [--out file.mid|folder] [--no-bend] [--no-expression] [--no-snap]
                  [--piano] [--keep-drums] [--library file.json|folder]... [--soundfont]
-spc2midi info    <file.spc>                     tags, and each sample: pitch, instrument, measurements, fingerprint
-spc2midi library <file.spc|folder> [--out file.json]   starter library file with the guesses filled in
-spc2midi notes   <file.spc> [--seconds S] [--voice N]
-spc2midi wav     <file.spc> [--seconds S] [--out file.wav]
+spc2midi info    <file.spc|file.rsn> [--track N|name]   tags, and each sample: pitch, instrument, measurements, fingerprint
+spc2midi library <file.spc|file.rsn|folder> [--out file.json]   starter library file with the guesses filled in
+spc2midi notes   <file.spc|file.rsn> [--track N|name] [--seconds S] [--voice N]
+spc2midi wav     <file.spc|file.rsn> [--track N|name] [--seconds S] [--out file.wav]
 ```
 
 A song plays for the length in its tags (or 120 s) unless `--seconds` is given.
+
+RSN files (a game's SPCs packed as a RAR archive, usually with an `info.txt`) work anywhere an
+SPC does, and so do `.rar`, `.zip` and `.7z` archives of SPCs; folders are searched for both.
+`convert` and `library` take every song in an archive, writing `game.rsn`'s MIDI files to a
+`game` folder beside it. `info`, `notes` and `wav` take one song, picked with `--track` (a
+number from 1, or a name such as `smt-17`). `info` on an archive with no `--track` prints its
+`info.txt` and lists the songs.
 
 ## Building
 
@@ -71,3 +78,4 @@ by the `KITSPC2MIDI_SONGS` environment variable, or in an `SPCs` folder in your 
 
 - SPC700 and DSP emulation: LakeSnes by angelo_wf and contributors, MIT License.
 - Notation and MIDI code: KitsuNeSF2Midi.
+- RSN, RAR, zip and 7z reading: [SharpCompress](https://github.com/adamhathcock/sharpcompress), MIT License.
