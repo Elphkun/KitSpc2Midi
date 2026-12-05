@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+TestResults/
+*.wav
+
+# Game rips and outputs made from them stay on this PC only.
+test-files/
+/publish/linux-x64
