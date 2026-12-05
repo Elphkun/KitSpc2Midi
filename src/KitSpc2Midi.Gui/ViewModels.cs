@@ -94,6 +94,7 @@ public sealed class MainViewModel : Observable
     private bool _dropDoubles = true, _dropEchoes = true, _mergeChords = true, _byInstrument = true;
     private bool _triplets = true, _swing = true, _realign = true, _keepRunsTogether = true;
     private int _splitAt = 3;
+    private int _timing;
     private double _dynamics = 9;
     private bool _applyingPreset;
 
@@ -178,6 +179,7 @@ public sealed class MainViewModel : Observable
             Dynamics = s.Notation.DynamicsWindow;
             ArpeggioLastNote = s.Sheet.Arpeggios == ArpeggioStyle.LastNote;
             TrillMarks = s.Sheet.Trills;
+            NoteTiming = s.Sheet.TimingTolerance == 0 ? 0 : s.Sheet.LooseBelowFit >= Quantizer.ReadableLooseFit ? 2 : 1;
             DropDoubles = s.Arrange.DropDoubles;
             DropEchoes = s.Arrange.DropEchoes;
             MergeChords = s.Arrange.MergeChords;
@@ -198,6 +200,10 @@ public sealed class MainViewModel : Observable
     public double Dynamics { get => _dynamics; set => SetDetail(ref _dynamics, Math.Round(value)); }
     public bool ArpeggioLastNote { get => _arpeggioLast; set => SetDetail(ref _arpeggioLast, value); }
     public bool TrillMarks { get => _trills; set => SetDetail(ref _trills, value); }
+    /// <summary>How loosely notes are rounded onto the beat: an index into <see cref="TimingChoices"/>.</summary>
+    public int NoteTiming { get => _timing; set => SetDetail(ref _timing, Math.Max(0, value)); }
+    public static string[] TimingChoices { get; } = { "Exact", "Loose for loosely played songs", "Loose unless squarely on the beat", "Always loose" };
+    private static readonly double?[] TimingValues = { 0, null, null, Quantizer.LooseTolerance };
     public bool DropDoubles { get => _dropDoubles; set => SetDetail(ref _dropDoubles, value); }
     public bool DropEchoes { get => _dropEchoes; set => SetDetail(ref _dropEchoes, value); }
     public bool MergeChords { get => _mergeChords; set => SetDetail(ref _mergeChords, value); }
@@ -388,6 +394,8 @@ public sealed class MainViewModel : Observable
                 BarPhase = AutoBarOffset ? null : (int)BarOffset,
                 Arpeggios = ArpeggioLastNote ? ArpeggioStyle.LastNote : ArpeggioStyle.Chord,
                 Trills = TrillMarks,
+                TimingTolerance = TimingValues[Math.Clamp(NoteTiming, 0, TimingValues.Length - 1)],
+                LooseBelowFit = NoteTiming == 2 ? Quantizer.ReadableLooseFit : Quantizer.LooseFit,
                 Triplets = Triplets,
                 Swing = Swing,
                 Slips = false,

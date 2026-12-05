@@ -27,6 +27,10 @@ using KitSpc2Midi.Core.Spc;
 //     --meter N/D, --grid F, --units-per-beat N, --bar-offset N      force the time signature or grid
 //                                          (F in 1/60 s steps, as KitsuNeSF2Midi)
 //     --no-triplets, --no-swing, --no-realign, --arpeggios chord|last
+//     --timing auto|exact|loose|0..0.45   how loosely notes are rounded onto beats and half beats
+//                                          (auto, the default: loose for songs whose notes sit loosely
+//                                          around a steady beat, by how well they fit the grid: under
+//                                          90 % in readable, under 80 % in balanced; detailed: exact)
 //     --staff auto|single, --part-staff "Name=mode", --split-at C4, --strict-split
 //     --exclude "Voice 3,Drums"            leave voices (or score parts, by name) out of the score
 //     --part-files                         also write each part as its own "<name> - <part>.musicxml"
@@ -65,6 +69,7 @@ int? voiceArg = null;
 bool bend = true, expression = true, snap = true, piano = false, keepDrums = false, soundfont = false;
 var libraryPaths = new List<string>();
 bool sheet = false, triplets = true, swing = true, realign = true, partFiles = false, strictSplit = false;
+double? timing = null;
 bool? keepDoubles = null, keepEchoes = null, chords = null, keepVoices = null;
 string detail = "balanced", arpeggios = "", staffArg = "auto";
 double? gridFrames = null;
@@ -99,6 +104,19 @@ for (int i = 2; i < args.Length; i++)
         case "--no-triplets": triplets = false; break;
         case "--no-swing": swing = false; break;
         case "--no-realign": realign = false; break;
+        case "--timing":
+            {
+                string t = args[++i].ToLowerInvariant();
+                timing = t switch
+                {
+                    "auto" => double.NaN,
+                    "exact" => 0,
+                    "loose" => Quantizer.LooseTolerance,
+                    _ => double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v >= 0 && v <= BeatGrid.MaxTolerance ? v : null,
+                };
+                if (timing == null) { Console.Error.WriteLine($"--timing: auto, exact, loose or a number from 0 to {BeatGrid.MaxTolerance}"); return 1; }
+                break;
+            }
         case "--grid": gridFrames = double.Parse(args[++i], CultureInfo.InvariantCulture); break;
         case "--units-per-beat": unitsPerBeat = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
         case "--bar-offset": barOffset = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
@@ -321,8 +339,11 @@ ExportSettings Settings()
     {
         UnitFrames = st.Sheet.UnitFrames, UnitsPerQuarter = st.Sheet.UnitsPerQuarter, BeatsPerBar = st.Sheet.BeatsPerBar, BeatType = st.Sheet.BeatType,
         BarPhase = st.Sheet.BarPhase, Triplets = st.Sheet.Triplets, Swing = st.Sheet.Swing, Slips = false, Realign = st.Sheet.Realign, Trills = st.Sheet.Trills,
+        TimingTolerance = st.Sheet.TimingTolerance, LooseBelowFit = st.Sheet.LooseBelowFit,
         Arpeggios = arpeggios == "last" ? ArpeggioStyle.LastNote : ArpeggioStyle.Chord,
     };
+    // --timing overrides the level's choice (NaN: decide per song, by the level's threshold).
+    if (timing is double tt) st.Sheet = WithTiming(st.Sheet, double.IsNaN(tt) ? null : tt);
     if (keepVoices == true) { st.Arrange.MergeChords = false; st.Arrange.DropDoubles = false; st.Arrange.DropEchoes = false; st.Arrange.NameByInstrument = false; }
     if (keepDoubles == true) st.Arrange.DropDoubles = false;
     if (keepEchoes == true) st.Arrange.DropEchoes = false;
@@ -380,3 +401,10 @@ static string NoteName(double key)
     int k = (int)Math.Round(key);
     return names[((k % 12) + 12) % 12] + (k / 12 - 1);
 }
+
+static Quantizer.Options WithTiming(Quantizer.Options o, double? tolerance) => new()
+{
+    UnitFrames = o.UnitFrames, UnitsPerQuarter = o.UnitsPerQuarter, BeatsPerBar = o.BeatsPerBar, BeatType = o.BeatType,
+    BarPhase = o.BarPhase, Arpeggios = o.Arpeggios, Trills = o.Trills, Triplets = o.Triplets, Swing = o.Swing,
+    Slips = o.Slips, Realign = o.Realign, TimingTolerance = tolerance, LooseBelowFit = o.LooseBelowFit,
+};

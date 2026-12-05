@@ -105,7 +105,30 @@ public static class Quantizer
         public bool Slips { get; init; } = true;
         /// <summary>Take out (or put in) whole steps where the song drifts off the beat.</summary>
         public bool Realign { get; init; } = true;
+        /// <summary>
+        /// How loosely notes may be pulled onto beats and half beats (0 to
+        /// <see cref="BeatGrid.MaxTolerance"/>; see <see cref="BeatGrid.Tolerance"/>). Null: decide per
+        /// song, loose only where the notes sit loosely around a steady beat.
+        /// </summary>
+        public double? TimingTolerance { get; init; }
+        /// <summary>With an automatic tolerance: the grid fit below which a song counts as loosely placed.</summary>
+        public double LooseBelowFit { get; init; } = LooseFit;
     }
+
+    /// <summary>The tolerance for songs whose notes sit loosely around the beat, and for the Readable level.</summary>
+    public const double LooseTolerance = 0.4;
+    /// <summary>Below this grid fit, a song with one steady tempo counts as loosely placed (Balanced).</summary>
+    public const double LooseFit = 0.8;
+    /// <summary>Readable loosens every song that doesn't sit squarely on its grid.</summary>
+    public const double ReadableLooseFit = 0.9;
+
+    /// <summary>
+    /// The automatic tolerance: loose for a steady beat that the notes fit loosely. A song that
+    /// fits its grid well is left exact: its off-grid notes are real, or slips the realign
+    /// already takes out (Shin Megami Tensei's "Cathedral").
+    /// </summary>
+    public static double AutoTolerance(BeatGrid g, double looseBelowFit = LooseFit) =>
+        g.Fit < looseBelowFit && !g.HasTempoChanges ? LooseTolerance : 0;
 
     /// <summary>How much better half the step (with triplets) must fit to replace the detected step.</summary>
     public const double HalfStepGain = 0.05;
@@ -184,6 +207,17 @@ public static class Quantizer
         }
         static bool CanRealign(BeatGrid g) => g.StraightStep == 1 && !g.HasTriplets && !g.HasSwing && !g.HasSlips && !g.HasTempoChanges;
 
+        double tolerance = options.TimingTolerance ?? AutoTolerance(grid, options.LooseBelowFit);
+        if (tolerance > 0)
+        {
+            // The beats are where the most note weight lands, counted in quarters.
+            int upq = grid.UnitsPerQuarter;
+            var atPhase = new double[upq];
+            foreach (var o in onsets) atPhase[((grid.QuantizeStrict(o.Seconds) % upq) + upq) % upq] += o.Weight;
+            int beatPhase = Array.IndexOf(atPhase, atPhase.Max());
+            grid = grid.WithTolerance(tolerance, beatPhase);
+            plain = plain.WithTolerance(tolerance, beatPhase);
+        }
         var parts = Build(grid, out int offGrid);
         var shifts = new List<BeatRealign.Shift>();
         if (options.Realign && CanRealign(grid))
@@ -286,9 +320,14 @@ public static class Quantizer
     {
         // Group notes by the grid unit they start on.
         var groups = new SortedDictionary<int, List<ExtractedNote>>();
-        foreach (var n in notes)
+        // A note pulled onto a beat by the timing tolerance must not land on another note.
+        var nearest = notes.Select(n => grid.QuantizeStrict(n.Start)).ToList();
+        var taken = grid.Tolerance > 0 ? nearest.ToHashSet() : null;
+        for (int i = 0; i < notes.Count; i++)
         {
+            var n = notes[i];
             int k = grid.Quantize(n.Start);
+            if (taken != null && k != nearest[i] && (taken.Contains(k) || groups.ContainsKey(k))) k = nearest[i];
             if (!grid.IsOnGrid(n.Start)) offGrid++;
             if (!groups.TryGetValue(k, out var g)) groups[k] = g = new List<ExtractedNote>();
             g.Add(n);
@@ -352,9 +391,11 @@ public static class Quantizer
             merged.Add(n);
         }
 
-        // One voice per channel: a note ends where the next one starts.
+        // One voice per channel: a note ends where the next one starts. With a timing tolerance,
+        // a gap of one step or less is the looseness too, not a rest worth writing.
         for (int i = 0; i + 1 < merged.Count; i++)
-            if (merged[i].End > merged[i + 1].Start)
+            if (merged[i].End > merged[i + 1].Start
+                || (grid.Tolerance > 0 && merged[i + 1].Start - merged[i].End <= grid.StepAt(merged[i].End)))
                 merged[i].Length = merged[i + 1].Start - merged[i].Start;
         return merged;
     }

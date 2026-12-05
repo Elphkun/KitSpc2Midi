@@ -103,6 +103,12 @@
         <CheckBox Content="Fast warbles as trills" IsChecked="{Binding TrillMarks}" />
         <CheckBox Content="Arpeggios as the landing note only" IsChecked="{Binding ArpeggioLastNote}"
                   ToolTip.Tip="Off: fast arpeggios are written as the chord they outline." />
+        <Grid ColumnDefinitions="*,140" Margin="0,6,0,0">
+          <TextBlock Text="Note timing" VerticalAlignment="Center"
+                     ToolTip.Tip="Exact: every note goes to the nearest step. Loose: a note near a beat or half beat goes there, and a short gap before the next note is not written as a rest, so songs played loosely around the beat read more simply. The choices in between decide per song, from how well the notes fit the grid. The MIDI keeps the exact timing either way." />
+          <ComboBox Grid.Column="1" ItemsSource="{x:Static local:MainViewModel.TimingChoices}"
+                    SelectedIndex="{Binding NoteTiming}" HorizontalAlignment="Stretch" />
+        </Grid>
         <TextBlock Classes="hint" Margin="0,8,0,0">
           <Run Text="Dynamics: " /><Run Text="{Binding DynamicsText}" />
         </TextBlock>

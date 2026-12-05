@@ -57,6 +57,10 @@ public sealed class ExportSettings
             BeatType = Sheet.BeatType, BarPhase = Sheet.BarPhase, Triplets = Sheet.Triplets, Swing = Sheet.Swing, Slips = Sheet.Slips, Realign = Sheet.Realign,
             Arpeggios = level == DetailLevel.Readable ? ArpeggioStyle.LastNote : ArpeggioStyle.Chord,
             Trills = level != DetailLevel.Detailed,
+            // Loose timing where the notes sit loosely around the beat: Readable for any song that
+            // doesn't sit squarely on its grid, Balanced only for clearly loose ones, Detailed never.
+            TimingTolerance = level == DetailLevel.Detailed ? 0 : null,
+            LooseBelowFit = level == DetailLevel.Readable ? Quantizer.ReadableLooseFit : Quantizer.LooseFit,
         };
     }
 }
