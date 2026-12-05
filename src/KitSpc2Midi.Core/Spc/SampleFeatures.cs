@@ -29,6 +29,18 @@ public sealed class SampleFeatures
     public double NoteSeconds { get; init; }
 
     public bool Loops { get; init; }
+    /// <summary>
+    /// Length of the loop in periods of the sample's pitch (looped, pitched samples; 0 otherwise).
+    /// A single-cycle loop (1-4 periods) is a synthetic wave: organ, square, saw. A long loop
+    /// (dozens of periods) holds a recorded tone that moves: strings, choir, ensembles.
+    /// </summary>
+    public double LoopPeriods { get; init; }
+    /// <summary>
+    /// Length of the part before the loop, in periods of the sample's pitch (pitched samples).
+    /// A few periods means the tone starts steady at once (organ); a long one holds an attack
+    /// transient (a pluck, a bow, a breath) recorded before the sustained part.
+    /// </summary>
+    public double PreLoopPeriods { get; init; }
     /// <summary>Share of its longer notes (0.3 s or more) whose pitch wavers by more than 10 cents: vibrato.</summary>
     public double Vibrato { get; init; }
 
@@ -47,6 +59,7 @@ public sealed class SampleFeatures
             double fund = 0, bright = 0, oddEven = 1;
             if (pitched && s.Loops) (fund, bright, oddEven) = Harmonics(s, key!.Value);
 
+            double period = key is double bk ? 32000 / (440 * Math.Pow(2, (bk - 69) / 12)) : 0;
             var held = shapes.Where(n => n.Held != null).Select(n => n.Held!.Value).ToList();
             result[s.Index] = new SampleFeatures
             {
@@ -63,6 +76,8 @@ public sealed class SampleFeatures
                 HeldLevel = held.Count == 0 ? null : Median(held),
                 NoteSeconds = shapes.Count == 0 ? 0 : Median(shapes.Select(n => n.Length)),
                 Loops = s.Loops,
+                LoopPeriods = pitched && s.Loops && period > 0 ? (s.Pcm.Length - s.LoopStart) / period : 0,
+                PreLoopPeriods = pitched && period > 0 ? (s.Loops ? s.LoopStart : s.Pcm.Length) / period : 0,
                 Vibrato = shapes.Count(n => n.Vibrato != null) is int longNotes and > 0
                     ? (double)shapes.Count(n => n.Vibrato == true) / longNotes : 0,
             };
