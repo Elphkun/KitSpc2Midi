@@ -1,0 +1,112 @@
+using KitSpc2Midi.Core.Conversion;
+using KitSpc2Midi.Core.Spc;
+
+namespace KitSpc2Midi.Tests;
+
+/// <summary>
+/// Regression checks on a small reference set from the library tuning pass: the loop, the beat
+/// grid and the key instrument picks the "report" command showed for each song once fixed.
+/// Songs come from ~/SPCs (or test-files/, or KITSPC2MIDI_SONGS) and each test returns early
+/// when its song isn't there, like the other song tests.
+/// </summary>
+public class LibraryTests
+{
+    private static SpcAnalysis? Analyze(string name)
+    {
+        if (SongTests.Find(name) is not string path) return null;
+        var settings = new ExportSettings();
+        settings.ApplyDetail(DetailLevel.Balanced);
+        return SpcSongExporter.Analyze(SpcFile.Load(path), settings);
+    }
+
+    private static void AssertLoop(SpcAnalysis a, double intro, double length, double slack = 0.25)
+    {
+        Assert.Equal(LoopKind.Loops, a.Loop.Kind);
+        Assert.InRange(a.Loop.StartSeconds, intro - slack, intro + slack);
+        Assert.InRange(a.Loop.LengthSeconds, length - slack, length + slack);
+    }
+
+    [Fact]
+    public void CathedralKeepsItsBeatAndPlaysOrgan()
+    {
+        // Shin Megami Tensei, "Jakyou": an organ song in 4/4 at 134 BPM (67 is the same beat at half speed).
+        if (Analyze("smt-17.spc") is not { } a) return;
+        AssertLoop(a, 19.0, 80.1);
+        var g = a.Sheet.Grid;
+        Assert.Equal("4/4", g.Meter);
+        Assert.True(Math.Abs(g.BeatBpm - 134) < 2 || Math.Abs(g.BeatBpm - 67) < 1, $"BPM {g.BeatBpm:F1}");
+        Assert.True(g.Fit >= 0.9, $"grid fit {g.Fit:P0}");
+        // The manuals and the pedal are both organ: the pedal sample is a pure single-cycle wave
+        // that holds steady, not a bass guitar.
+        Assert.Equal(19, a.Song.Instruments[0x08].Program);
+        Assert.Equal(19, a.Song.Instruments[0x09].Program);
+    }
+
+    [Fact]
+    public void SyohLoopsAndHasABassGuitarAndStrings()
+    {
+        // Tuff E Nuff, "Syoh".
+        if (Analyze("dance-05.spc") is not { } a) return;
+        AssertLoop(a, 0.94, 70.56);
+        var g = a.Sheet.Grid;
+        Assert.Equal("4/4", g.Meter);
+        Assert.InRange(g.BeatBpm, 141, 145);
+        Assert.True(g.Fit >= 0.9, $"grid fit {g.Fit:P0}");
+        // The bass has a recorded pluck before its loop: an electric bass, not an upright.
+        Assert.Equal(33, a.Song.Instruments[0x19].Program);
+        // A long, moving loop is an ensemble, not an organ.
+        Assert.Equal(48, a.Song.Instruments[0x1D].Program);
+    }
+
+    [Fact]
+    public void ZaziLoopsDespiteTimingJitter()
+    {
+        // Tuff E Nuff, "Zazi": notes land a driver tick (~8 ms) early or late from pass to pass.
+        if (Analyze("dance-06.spc") is not { } a) return;
+        AssertLoop(a, 0, 53.48);
+        Assert.True(a.Sheet.Grid.Fit >= 0.9);
+    }
+
+    [Fact]
+    public void LevelUpLoops()
+    {
+        if (Analyze("smt-14.spc") is not { } a) return;
+        AssertLoop(a, 0.85, 31.55);
+        Assert.Equal("4/4", a.Sheet.Grid.Meter);
+        Assert.InRange(a.Sheet.Grid.BeatBpm, 128, 131);
+    }
+
+    [Fact]
+    public void RuinsLoopsThoughVoicesMove()
+    {
+        // Shin Megami Tensei, "Ruins": the driver hands out voices as notes come, so a note sits
+        // on a different voice each pass.
+        if (Analyze("smt-22.spc") is not { } a) return;
+        AssertLoop(a, 0.17, 52.8);
+        Assert.True(a.Sheet.Grid.Fit >= 0.9);
+    }
+
+    [Fact]
+    public void JalecoFanfareIsNotSilent()
+    {
+        // The snapshot was taken right after the driver keyed the jingle's one sample on; that
+        // key-on has to be issued again or the song is silent.
+        if (Analyze("dance-01.spc") is not { } a) return;
+        Assert.Equal(LoopKind.Ends, a.Loop.Kind);
+        Assert.InRange(a.Loop.EndSeconds, 1.0, 1.5);
+        Assert.Single(a.Song.Log.KeyOns[0]);
+    }
+
+    [Fact]
+    public void DemoDroneHasLongNotes()
+    {
+        // Shin Megami Tensei, "Demo": a chord that swells in over most of a second. Its notes
+        // used to be cut to 3 ms because the voices were still silent right after the key-on.
+        if (Analyze("smt-01.spc") is not { } a) return;
+        Assert.Equal(LoopKind.Ends, a.Loop.Kind);
+        Assert.InRange(a.Loop.EndSeconds, 16, 17);
+        var notes = a.Song.Notes.Tonal.SelectMany(c => c.Notes).ToList();
+        Assert.InRange(notes.Count, 6, 10);
+        Assert.All(notes, n => Assert.True(n.End - n.Start > 5, $"note {n.Start:F2}-{n.End:F2}"));
+    }
+}
