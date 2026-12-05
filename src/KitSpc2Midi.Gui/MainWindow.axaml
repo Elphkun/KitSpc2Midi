@@ -1,0 +1,223 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:KitSpc2Midi.Gui"
+        x:Class="KitSpc2Midi.Gui.MainWindow"
+        x:DataType="local:MainViewModel"
+        Title="KitSPC2MIDI"
+        Width="1320" Height="860" MinWidth="960" MinHeight="580"
+        DragDrop.AllowDrop="True">
+  <DockPanel Margin="12">
+
+    <!-- File -->
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,*" Margin="0,0,0,10">
+      <Button Content="Open SPC or RSN..." Click="OnOpen" Padding="14,6" />
+      <Button Grid.Column="1" Content="Open folder..." Click="OnOpenFolder" Padding="14,6" Margin="8,0,0,0" />
+      <StackPanel Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center">
+        <TextBlock Text="{Binding Info}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock Text="{Binding Folder}" Classes="hint" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </Grid>
+
+    <!-- Output -->
+    <Border DockPanel.Dock="Bottom" BorderBrush="#40808080" BorderThickness="0,1,0,0" Padding="0,10,0,0" Margin="0,10,0,0">
+      <StackPanel Spacing="8">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Text="Save to" VerticalAlignment="Center" Margin="0,0,8,0" />
+          <TextBox Grid.Column="1" Text="{Binding OutputFolder}" />
+          <Button Grid.Column="2" Content="Browse..." Click="OnBrowse" Margin="8,0,0,0" />
+        </Grid>
+        <WrapPanel>
+          <CheckBox Content="MIDI (as played)" IsChecked="{Binding WriteMidi}" Margin="0,0,16,0" />
+          <CheckBox Content="Score (MusicXML)" IsChecked="{Binding WriteMusicXml}" Margin="0,0,16,0" />
+          <CheckBox Content="Each part as its own score" IsChecked="{Binding WritePartFiles}" IsEnabled="{Binding WriteMusicXml}" Margin="0,0,16,0"
+                    ToolTip.Tip="Also writes one MusicXML file per part: '&lt;song&gt; - Church Organ 1.musicxml'. Bar numbers match the full score." />
+          <CheckBox Content="MIDI (quantized)" IsChecked="{Binding WriteQuantizedMidi}" IsEnabled="{Binding WriteMusicXml}" Margin="0,0,16,0" />
+          <CheckBox Content="SoundFont of the song's samples" IsChecked="{Binding WriteSoundFont}" Margin="0,0,24,0"
+                    ToolTip.Tip="Writes '&lt;song&gt;.sf2' with the SNES samples, and '&lt;song&gt; (snes).mid' that plays with it." />
+          <Button Content="{Binding ExportButtonText}" Click="OnExport" Classes="accent" IsEnabled="{Binding HasFile}" Margin="0,0,8,0" />
+          <Button Content="Open score" Click="OnOpenScore" IsEnabled="{Binding HasFile}" Margin="0,0,8,0"
+                  ToolTip.Tip="Opens this song's score in your notation app (MuseScore...)" />
+          <Button Content="{Binding ListenButtonText}" Click="OnListen" IsEnabled="{Binding HasFile}" MinWidth="64"
+                  ToolTip.Tip="Plays the song as the SNES plays it, up to where the MIDI stops. Press again to stop." />
+          <ProgressBar Minimum="0" Maximum="100" Value="{Binding ListenProgress}" IsVisible="{Binding Listening}"
+                       Width="100" Margin="8,0,0,0" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding ListenText}" Classes="hint" Margin="8,0,0,0" VerticalAlignment="Center" />
+        </WrapPanel>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <ProgressBar IsIndeterminate="True" IsVisible="{Binding Busy}" Width="80" VerticalAlignment="Center" />
+          <TextBlock Text="{Binding Status}" Classes="hint" VerticalAlignment="Center" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <!-- Songs -->
+    <DockPanel DockPanel.Dock="Left" Width="240" Margin="0,0,12,0">
+      <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,8,0,0">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Button Content="All" Click="OnAll" />
+          <Button Content="None" Click="OnNone" />
+        </StackPanel>
+        <CheckBox Content="Stop where the song loops" IsChecked="{Binding DetectLoop}"
+                  ToolTip.Tip="Find where the music starts repeating. The MIDI plays the intro and the loop; the score writes the loop once between repeat signs." />
+        <StackPanel Spacing="4" IsVisible="{Binding DetectLoop}">
+          <TextBlock Text="Times through the loop in the MIDI" Classes="hint" TextWrapping="Wrap" />
+          <NumericUpDown Value="{Binding MidiLoops}" Minimum="1" Maximum="4" Increment="1" FormatString="0" />
+        </StackPanel>
+        <TextBlock Text="{Binding LengthLabel}" Classes="hint" />
+        <NumericUpDown Value="{Binding Seconds}" Minimum="5" Maximum="900" Increment="15" FormatString="0" />
+      </StackPanel>
+      <TextBlock DockPanel.Dock="Top" Text="Click a song to preview it. Checked songs are exported." Classes="hint" Margin="0,0,0,6" />
+      <ListBox ItemsSource="{Binding Songs}" SelectedItem="{Binding SelectedSong}">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="local:SongItem">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <CheckBox IsChecked="{Binding IsChecked}" MinWidth="0" />
+              <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+
+    <!-- Tuning -->
+    <ScrollViewer DockPanel.Dock="Right" Width="330" Margin="12,0,0,0">
+      <StackPanel Margin="0,0,12,0">
+        <TextBlock Text="Score detail" Classes="h" Margin="0,0,0,6" />
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Text="Readable" Classes="hint" VerticalAlignment="Center" />
+          <Slider Grid.Column="1" Minimum="0" Maximum="3" TickFrequency="1" IsSnapToTickEnabled="True" TickPlacement="BottomRight"
+                  Value="{Binding Detail}" Margin="8,0" />
+          <TextBlock Grid.Column="2" Text="Custom" Classes="hint" VerticalAlignment="Center" />
+        </Grid>
+        <TextBlock Text="{Binding DetailText}" Classes="hint" Margin="0,0,0,6" />
+        <CheckBox Content="Leave out voices that double another" IsChecked="{Binding DropDoubles}"
+                  ToolTip.Tip="A voice playing the same notes as another (or an octave apart) adds nothing to the page. The MIDI keeps it." />
+        <CheckBox Content="Leave out echo voices" IsChecked="{Binding DropEchoes}"
+                  ToolTip.Tip="Many SNES songs fake an echo with a second voice playing the same notes a moment later. The MIDI keeps it." />
+        <CheckBox Content="Merge voices that move together into chords" IsChecked="{Binding MergeChords}"
+                  ToolTip.Tip="Voices with the same instrument that start their notes together become one part with chords." />
+        <CheckBox Content="Name parts by instrument" IsChecked="{Binding NameByInstrument}"
+                  ToolTip.Tip="Off: parts keep their voice names, e.g. 'Voice 3 (Church Organ)'." />
+        <CheckBox Content="Grace notes" IsChecked="{Binding GraceNotes}" />
+        <CheckBox Content="Slides as scoop / fall marks" IsChecked="{Binding Articulations}" />
+        <CheckBox Content="Fast warbles as trills" IsChecked="{Binding TrillMarks}" />
+        <CheckBox Content="Arpeggios as the landing note only" IsChecked="{Binding ArpeggioLastNote}"
+                  ToolTip.Tip="Off: fast arpeggios are written as the chord they outline." />
+        <TextBlock Classes="hint" Margin="0,8,0,0">
+          <Run Text="Dynamics: " /><Run Text="{Binding DynamicsText}" />
+        </TextBlock>
+        <Slider Minimum="0" Maximum="21" TickFrequency="1" IsSnapToTickEnabled="True" Value="{Binding Dynamics}" />
+        <CheckBox Content="Two staves for very wide parts" IsChecked="{Binding AutoGrandStaff}" />
+        <Grid ColumnDefinitions="*,140" Margin="0,4,0,0">
+          <TextBlock Text="Two staves split at" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" ItemsSource="{x:Static local:MainViewModel.SplitChoices}" SelectedIndex="{Binding SplitAt}" HorizontalAlignment="Stretch" />
+        </Grid>
+        <CheckBox Content="Keep runs near the split on one staff" IsChecked="{Binding KeepRunsTogether}" />
+
+        <TextBlock Text="Rhythm grid" Classes="h" />
+        <TextBlock Text="The step is the shortest beat-unit most notes start on, in 1/60 s. If the bars look wrong or the fit is poor, type a step or try a suggestion." Classes="hint" />
+        <Grid ColumnDefinitions="*,140" RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,6,0,0">
+          <CheckBox Content="Find the step" IsChecked="{Binding AutoGrid}" />
+          <TextBlock Grid.Row="1" Text="Step (1/60 s)" VerticalAlignment="Center" Margin="0,6,0,0" />
+          <NumericUpDown x:Name="StepBox" Grid.Row="1" Grid.Column="1" Value="{Binding GridFrames}" Minimum="1" Maximum="64" Increment="0.5" FormatString="0.###" Margin="0,6,0,0"
+                         ToolTip.Tip="Arrows move by 0.5. Hold Ctrl for 0.01, or Shift for 0.001." />
+          <TextBlock Grid.Row="2" Text="Steps per beat" VerticalAlignment="Center" Margin="0,6,0,0" />
+          <ComboBox Grid.Row="2" Grid.Column="1" ItemsSource="{x:Static local:MainViewModel.UnitsPerBeatChoices}"
+                    SelectedIndex="{Binding UnitsPerBeat}" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
+          <TextBlock Grid.Row="3" Text="Time signature" VerticalAlignment="Center" Margin="0,6,0,0" />
+          <ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{x:Static local:MainViewModel.BeatChoices}"
+                    SelectedIndex="{Binding Beats}" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
+          <TextBlock Grid.Row="4" Text="Bar lines start at step" VerticalAlignment="Center" Margin="0,6,0,0" />
+          <NumericUpDown Grid.Row="4" Grid.Column="1" Value="{Binding BarOffset}" Minimum="0" Maximum="63" Increment="1" FormatString="0" Margin="0,6,0,0" />
+        </Grid>
+        <CheckBox Content="Triplets where the notes call for them" IsChecked="{Binding Triplets}" Margin="0,6,0,0" />
+        <CheckBox Content="Swing as even notes with a Swing mark" IsChecked="{Binding Swing}" />
+        <CheckBox Content="Keep the beat when the song slips" IsChecked="{Binding Realign}"
+                  ToolTip.Tip="SNES drivers sometimes hold a note a step longer than written, which pushes everything after it off the beat. On: that step is taken out of the score so the bars stay lined up." />
+        <TextBlock Text="Other steps to try (fit):" Classes="hint" Margin="0,8,0,4" IsVisible="{Binding HasSuggestions}" />
+        <ItemsControl ItemsSource="{Binding Suggestions}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="local:StepSuggestion">
+              <Button Content="{Binding Label}" Command="{Binding Apply}" Margin="0,0,6,6" Padding="8,3" FontSize="12" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button Content="Back to automatic" Click="OnAutoGrid" Margin="0,4,0,0" FontSize="12" Padding="8,3" />
+
+        <TextBlock Text="MIDI (as played)" Classes="h" />
+        <CheckBox Content="Vibrato and slides as pitch bend" IsChecked="{Binding PitchBend}" />
+        <CheckBox Content="Volume changes as expression (CC11)" IsChecked="{Binding Expression}" />
+        <CheckBox Content="Snap sample tuning to the song's scale" IsChecked="{Binding SnapTuning}"
+                  ToolTip.Tip="Samples are rarely tuned exactly to A440. On: each sample is nudged so its notes land on semitones." />
+        <CheckBox IsChecked="{Binding KeepDrumsInVoices}">
+          <TextBlock Text="Keep drum samples on their voices (no drum track)" TextWrapping="Wrap" />
+        </CheckBox>
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- Voices, parts and preview -->
+    <Grid RowDefinitions="Auto,*">
+      <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,0,12,0">
+      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,6">
+        <TextBlock Text="Voices" Classes="h" Margin="0" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Text="Only: export just that voice (press again for all)." Classes="hint" VerticalAlignment="Center" Margin="12,0,0,0" />
+        <Button Grid.Column="2" Content="All voices" Command="{Binding AllVoices}" Padding="8,2" FontSize="12" />
+      </Grid>
+      <Grid Grid.Row="1" ColumnDefinitions="18,80,56,56,56,*" Margin="0,0,0,4">
+        <TextBlock Grid.Column="1" Text="Voice" Classes="hint" />
+        <TextBlock Grid.Column="2" Text="MIDI" Classes="hint" />
+        <TextBlock Grid.Column="3" Text="Score" Classes="hint" />
+      </Grid>
+      <ItemsControl Grid.Row="2" ItemsSource="{Binding Voices}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="local:VoiceRow">
+            <Grid ColumnDefinitions="18,80,56,56,56,*" Margin="0,1">
+              <Border Width="10" Height="10" CornerRadius="2" Background="{Binding Color}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" />
+              <CheckBox Grid.Column="2" IsChecked="{Binding InMidi}" />
+              <CheckBox Grid.Column="3" IsChecked="{Binding InSheet}" />
+              <Button Grid.Column="4" Content="Only" Command="{Binding Only}" Padding="6,1" FontSize="12" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="5" Text="{Binding Info}" Classes="hint" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Grid.Row="3" Text="Score parts" Classes="h" />
+      <ItemsControl Grid.Row="4" ItemsSource="{Binding Parts}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="local:PartRow">
+            <Grid ColumnDefinitions="18,180,140,*" Margin="0,1">
+              <Border Width="10" Height="10" CornerRadius="2" Background="{Binding Color}" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              <ComboBox Grid.Column="2" ItemsSource="{x:Static local:PartRow.StaffChoices}" SelectedIndex="{Binding Staff}"
+                        IsEnabled="{Binding CanChooseStaff}" HorizontalAlignment="Stretch" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="3" Text="{Binding Info}" Classes="hint" VerticalAlignment="Center" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      </Grid>
+      </ScrollViewer>
+      <DockPanel Grid.Row="1" Margin="0,10,0,0">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="Preview" Classes="h" Margin="0" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="Zoom" Classes="hint" VerticalAlignment="Center" />
+              <Slider Name="ZoomSlider" Width="140" Minimum="8" Maximum="400" Value="80" />
+            </StackPanel>
+          </Grid>
+          <TextBlock Text="{Binding Detected}" Classes="hint" />
+          <TextBlock Text="Outlines are the notes as played; filled blocks are the notes as written. Bar numbers run along the top." Classes="hint" />
+        </StackPanel>
+        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+          <local:PianoRoll Name="Roll" Analysis="{Binding Analysis}" PixelsPerSecond="{Binding #ZoomSlider.Value}" HorizontalAlignment="Left" />
+        </ScrollViewer>
+      </DockPanel>
+    </Grid>
+  </DockPanel>
+</Window>

@@ -56,6 +56,12 @@ public sealed class QSong
     public IReadOnlyDictionary<int, double>? MeterScores { get; init; }
     /// <summary>Notes that didn't sit well on the grid, for the summary.</summary>
     public int OffGridNotes { get; set; }
+    /// <summary>Where whole steps were taken out or put in to keep the beat (see <see cref="BeatRealign"/>).</summary>
+    public IReadOnlyList<BeatRealign.Shift> Shifts { get; init; } = Array.Empty<BeatRealign.Shift>();
+    /// <summary>The written unit for a time in seconds (the grid's unit, after any shifts).</summary>
+    public int UnitAt(double seconds) => BeatRealign.Map(Shifts, Grid.Quantize(seconds));
+    /// <summary>When a written unit plays, in seconds.</summary>
+    public double SecondsAt(int unit) => Grid.SecondsAt(BeatRealign.Unmap(Shifts, unit));
 
     /// <summary>Unit where a forward repeat sign goes (always a bar line), when the loop fits whole bars.</summary>
     public int? RepeatStartUnit { get; set; }
@@ -97,6 +103,8 @@ public static class Quantizer
         public bool Swing { get; init; } = true;
         /// <summary>Let the grid follow a driver that now and then holds a step a frame longer.</summary>
         public bool Slips { get; init; } = true;
+        /// <summary>Take out (or put in) whole steps where the song drifts off the beat.</summary>
+        public bool Realign { get; init; } = true;
     }
 
     /// <summary>How much better half the step (with triplets) must fit to replace the detected step.</summary>
@@ -135,6 +143,7 @@ public static class Quantizer
                 else half = slipped;
             }
         }
+        var plain = grid;
         if ((options.Triplets && quarterMeter) || options.Swing)
         {
             BeatGrid Best(Func<BeatGrid, BeatGrid> refine, Func<BeatGrid, bool> took)
@@ -153,28 +162,50 @@ public static class Quantizer
             grid = swing.HasSwing && swing.Fit >= triplets.Fit - SwingPreference ? swing : triplets;
         }
 
-        int offGrid = 0;
-        var parts = new List<QPart>();
-        foreach (var ch in tonal)
+        List<QPart> Build(BeatGrid g, out int off)
         {
-            if (ch.Notes.Count == 0) continue; // e.g. Akumajou Densetsu never uses the triangle
-            var part = new QPart { Name = ch.Name, MidiChannel = ch.MidiChannel, Program = ch.Program };
-            part.Notes.AddRange(QuantizeTonal(ch.Notes, grid, options.Arpeggios, trills, ref offGrid));
-            parts.Add(part);
+            off = 0;
+            var list = new List<QPart>();
+            foreach (var ch in tonal)
+            {
+                if (ch.Notes.Count == 0) continue; // e.g. Akumajou Densetsu never uses the triangle
+                var part = new QPart { Name = ch.Name, MidiChannel = ch.MidiChannel, Program = ch.Program };
+                part.Notes.AddRange(QuantizeTonal(ch.Notes, g, options.Arpeggios, trills, ref off));
+                list.Add(part);
+            }
+            foreach (var d in song.Drums)
+            {
+                if (d.Hits.Count == 0) continue;
+                var part = new QPart { Name = d.Name, IsDrums = true, MidiChannel = 9 };
+                part.Notes.AddRange(QuantizeDrums(d.Hits, g));
+                list.Add(part);
+            }
+            return list;
         }
-        foreach (var d in song.Drums)
+        static bool CanRealign(BeatGrid g) => g.StraightStep == 1 && !g.HasTriplets && !g.HasSwing && !g.HasSlips && !g.HasTempoChanges;
+
+        var parts = Build(grid, out int offGrid);
+        var shifts = new List<BeatRealign.Shift>();
+        if (options.Realign && CanRealign(grid))
+            shifts = BeatRealign.Apply(parts, grid.UnitsPerQuarter);
+        else if (options.Realign && grid != plain && CanRealign(plain) && grid.HasTriplets && !grid.HasSwing)
         {
-            if (d.Hits.Count == 0) continue;
-            var part = new QPart { Name = d.Name, IsDrums = true, MidiChannel = 9 };
-            part.Notes.AddRange(QuantizeDrums(d.Hits, grid));
-            parts.Add(part);
+            // A few "triplet" beats are often just where the song slips a step off the beat
+            // (a held note a step too long). If the straight grid can be realigned there, use it.
+            int beats = parts.SelectMany(p => p.Notes).Select(n => n.End).DefaultIfEmpty(0).Max() / Math.Max(1, grid.UnitsPerQuarter);
+            if (grid.TripletBeats.Count <= Math.Max(2, beats / 25))
+            {
+                var straight = Build(plain, out int straightOff);
+                var found = BeatRealign.Apply(straight, plain.UnitsPerQuarter);
+                if (found.Count > 0) { grid = plain; parts = straight; offGrid = straightOff; shifts = found; }
+            }
         }
 
         // Sense the meter from how the music repeats, then place bar lines for it.
         MeterFinder.Result? meter = null;
         int? barPhase = options.BarPhase * grid.StraightStep;   // given in grid steps
         var weights = parts.SelectMany(p => p.Notes.Select(n =>
-            (n.Start, Math.Min(n.Length, grid.UnitsPerQuarter * 2) * (0.5 + n.Volume / 15.0) * (p.Name == "Triangle" ? 1.5 : 1)))).ToList();
+            (n.Start, Math.Min(n.Length, grid.UnitsPerQuarter * 2) * (0.5 + n.Volume / 15.0) * (IsBassPart(p) ? 1.5 : 1)))).ToList();
         if (options.BeatsPerBar == null)
         {
             meter = MeterFinder.Find(parts, grid.UnitsPerQuarter);
@@ -182,7 +213,7 @@ public static class Quantizer
         }
         else grid = grid.WithMeter(options.BeatsPerBar.Value, weights, barPhase, options.BeatType);
 
-        var q = new QSong { Title = title, Composer = composer, Grid = grid, MeterScores = meter?.Scores };
+        var q = new QSong { Title = title, Composer = composer, Grid = grid, MeterScores = meter?.Scores, Shifts = shifts };
         q.Parts.AddRange(parts);
         q.OffGridNotes = offGrid;
 
@@ -224,12 +255,19 @@ public static class Quantizer
         return result;
     }
 
+    /// <summary>A bass line: most of its notes below C3. Bass notes say the most about where the beat is.</summary>
+    public static bool IsBass(IReadOnlyList<ExtractedNote> notes) =>
+        notes.Count > 0 && notes.Count(n => n.Key < 48) * 2 > notes.Count;
+
+    private static bool IsBassPart(QPart p) =>
+        !p.IsDrums && p.Notes.Count > 0 && p.Notes.Count(n => n.Keys.Count > 0 && n.Keys[0] < 48) * 2 > p.Notes.Count;
+
     public static List<Onset> CollectOnsets(List<TonalChannel> tonalChannels, List<DrumChannel> drums)
     {
         var list = new List<Onset>();
         foreach (var ch in tonalChannels)
         {
-            bool bass = ch.Name == "Triangle";
+            bool bass = IsBass(ch.Notes);
             foreach (var n in ch.Notes)
             {
                 double dur = n.End - n.Start;
@@ -274,7 +312,12 @@ public static class Quantizer
                 TrillUpper = trills.TryGetValue(main, out int upper) ? upper : null,
             };
 
-            if (g.Count == 1) q.Keys.Add(key);
+            if (g.Count == 1)
+            {
+                q.Keys.Add(key);
+                if (main.ChordKeys != null) q.Keys.AddRange(main.ChordKeys.Where(k => k != key));
+                q.Keys.Sort();
+            }
             else if (main.End - main.Start >= 0.75 * unitLen || IsOrnament(g, unitLen))
             {
                 // Short notes leading into a held one are grace notes.

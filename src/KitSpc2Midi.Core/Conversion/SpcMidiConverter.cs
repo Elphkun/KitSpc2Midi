@@ -58,8 +58,10 @@ public sealed class SpcMidiConverter
                 tunings[i] = tunings[i] with { BaseKey = k + inst.Transpose };
         var voices = extractor.Extract(log, tunings);
 
-        // The notation code counts time in driver frames; 1 ms ticks keep every timing it sees exact.
-        var song = new SongNotes { FrameRate = 1 / VoiceLog.TickSeconds };
+        // The beat finder was written for NES drivers and counts time in 60 Hz frames. SNES timing
+        // is finer, but the scale suits it: it scans steps of 2.5-32 frames (40-530 ms), which
+        // covers a sixteenth note at any usual tempo.
+        var song = new SongNotes { FrameRate = SongNotes.VirtualFrameRate };
         var drumHits = new List<DrumHit>();
         var drumKeys = new HashSet<int>();
         foreach (var vn in voices)

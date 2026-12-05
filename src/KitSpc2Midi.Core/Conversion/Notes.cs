@@ -16,6 +16,8 @@ public sealed class ExtractedNote
     public int PeakVolume { get; set; }
     /// <summary>Pitch and volume over the note's life (pitch in fractional MIDI semitones).</summary>
     public List<NotePoint> Points { get; } = new();
+    /// <summary>Other keys sounding with this one as a chord (set when voices are merged into one part).</summary>
+    public List<int>? ChordKeys { get; set; }
 }
 
 /// <summary>A drum hit (noise or DPCM).</summary>
@@ -30,6 +32,8 @@ public sealed record DrumChannel(string Name, List<DrumHit> Hits, int DistinctSo
 /// <summary>All the notes found in a song, channel by channel.</summary>
 public sealed class SongNotes
 {
+    /// <summary>The time scale the beat finder works in for SPC songs (see SpcMidiConverter).</summary>
+    public const double VirtualFrameRate = 60;
     public double FrameRate { get; init; }
     public List<TonalChannel> Tonal { get; } = new();
     public List<DrumChannel> Drums { get; } = new();
