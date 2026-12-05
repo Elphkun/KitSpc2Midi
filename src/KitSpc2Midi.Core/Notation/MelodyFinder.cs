@@ -54,9 +54,14 @@ public static class MelodyFinder
             // The chip's level is no guide to what stands out (it leaves out how loud the sample
             // is: Balrog's lead is played quietly), so it only breaks ties, e.g. a lead and its echo.
             double loud = 0.95 + 0.05 * s.Level / loudest;
-            double score = pitch * contour * variety * presence * single * pace * activity * loud;
+            // A harmony line: moves in step with a higher part, note for note (Dancing Mad's second
+            // organ voice a third under the tune). The tune is the one on top.
+            var (under, share) = Shadowing(p, s, stats);
+            double harmony = share > HarmonyShare ? 1 - (share - HarmonyShare) / (1 - HarmonyShare) * 0.8 : 1;
+            double score = pitch * contour * variety * presence * single * pace * activity * loud * harmony;
             string why = $"key {s.Median}, steps {s.Steps:P0} skips {s.Skips:P0} repeats {s.Repeats:P0} leaps {s.Leaps:P0}, "
-                + $"{s.Pitches} pitches, plays {s.Coverage:P0}, chords {s.Chords:P0}, {s.Rate:F1}/quarter, level {s.Level}";
+                + $"{s.Pitches} pitches, plays {s.Coverage:P0}, chords {s.Chords:P0}, {s.Rate:F1}/quarter, level {s.Level}"
+                + (under != null ? $", {share:P0} in step under {under.Name}" : "");
             result.Add(new Candidate(p, score, why));
         }
         return result.OrderByDescending(c => c.Score).ToList();
@@ -68,6 +73,37 @@ public static class MelodyFinder
         var ranked = Rank(q);
         if (ranked.Count == 0 || ranked[0].Score < MinScore) return null;
         return ranked[0].Part;
+    }
+
+    /// <summary>Share of notes in step with a higher part above which a part counts as its harmony.</summary>
+    private const double HarmonyShare = 0.5;
+
+    /// <summary>
+    /// The higher part this one most often moves in step with (starting its notes on the same
+    /// unit, the other part sounding above it), and the share of notes that do: of this part's
+    /// and of the other's, whichever is less.
+    /// </summary>
+    private static (QPart? Part, double Share) Shadowing(QPart p, Stats s, Dictionary<QPart, Stats> all)
+    {
+        QPart? best = null;
+        double bestShare = 0;
+        var mine = p.Notes.Where(n => n.Keys.Count > 0).ToList();
+        if (mine.Count == 0) return (null, 0);
+        foreach (var (q, t) in all)
+        {
+            if (q == p || t.Median <= s.Median) continue;
+            var above = q.Notes.Where(n => n.Keys.Count > 0).GroupBy(n => n.Start).ToDictionary(g => g.Key, g => g.Max(n => n.Keys.Max()));
+            if (above.Count == 0) continue;
+            var together = mine.Where(n => above.TryGetValue(n.Start, out int top) && top > n.Keys.Max()).Select(n => n.Start).ToHashSet();
+            // Both ways: a harmony line and its tune move together note for note. A held line under
+            // an arpeggio (Mega Man X's boss strings under the glockenspiel) starts its notes on the
+            // arpeggio's too, but the arpeggio's notes mostly start alone: that line is the tune.
+            double mineShare = mine.Count(n => together.Contains(n.Start)) / (double)mine.Count;
+            double theirs = together.Count / (double)above.Count;
+            double share = theirs > HarmonyShare ? mineShare : Math.Min(mineShare, theirs);
+            if (share > bestShare) { bestShare = share; best = q; }
+        }
+        return (best, bestShare);
     }
 
     /// <summary>Notes per quarter past which more notes don't make a part more of a tune.</summary>

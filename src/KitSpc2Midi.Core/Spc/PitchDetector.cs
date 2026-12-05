@@ -84,6 +84,82 @@ public static class PitchDetector
         return sxx == 0 || syy == 0 ? 0 : sxy / Math.Sqrt(sxx * syy);
     }
 
+    /// <summary>
+    /// The key of the sample's strongest partial, folded to within a tritone of
+    /// <paramref name="nearKey"/>. For a sound whose overtones aren't harmonic (a struck bell or
+    /// mallet: Final Fantasy VI's piano-like hit in "Dancing Mad", partials at 230, 297 and 441 Hz)
+    /// YIN can settle on a period that matches none of them; the loudest partial is what the ear
+    /// takes as the note. Null for silence or a sample too short to measure.
+    /// </summary>
+    public static double? StrongestPartialKey(BrrSample s, double nearKey)
+    {
+        var pcm = s.Pcm;
+        int n = 8192;
+        int start;
+        double[] x;
+        if (s.Loops && pcm.Length - s.LoopStart >= 16)
+        {
+            start = s.LoopStart;
+            int loopLen = pcm.Length - s.LoopStart;
+            x = new double[n];
+            for (int i = 0; i < n; i++) x[i] = pcm[s.LoopStart + i % loopLen];
+        }
+        else
+        {
+            start = Math.Min(pcm.Length / 10, 512);
+            while (n > 1024 && pcm.Length - start < n) n /= 2;
+            if (pcm.Length - start < n) return null;
+            x = new double[n];
+            for (int i = 0; i < n; i++) x[i] = pcm[start + i];
+        }
+        for (int i = 0; i < n; i++) x[i] *= 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / (n - 1));
+        var mag = Magnitudes(x);
+        int lo = Math.Max(2, (int)(30.0 * n / Rate)), hi = Math.Min(mag.Length - 2, (int)(4000.0 * n / Rate));
+        int best = -1;
+        for (int i = lo; i <= hi; i++)
+            if (mag[i] > mag[i - 1] && mag[i] >= mag[i + 1] && (best < 0 || mag[i] > mag[best])) best = i;
+        if (best < 0 || mag[best] <= 0) return null;
+        double a = mag[best - 1], b = mag[best], c = mag[best + 1];
+        double den = a - 2 * b + c;
+        double bin = best + (Math.Abs(den) > 1e-12 ? 0.5 * (a - c) / den : 0);
+        double key = 69 + 12 * Math.Log2(bin * Rate / n / 440.0);
+        while (key > nearKey + 6) key -= 12;
+        while (key < nearKey - 6) key += 12;
+        return key;
+    }
+
+    /// <summary>Magnitude spectrum (radix-2 FFT; the length must be a power of two).</summary>
+    private static double[] Magnitudes(double[] x)
+    {
+        int n = x.Length;
+        var re = (double[])x.Clone();
+        var im = new double[n];
+        for (int i = 1, j = 0; i < n; i++)
+        {
+            int bit = n >> 1;
+            for (; (j & bit) != 0; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) { (re[i], re[j]) = (re[j], re[i]); (im[i], im[j]) = (im[j], im[i]); }
+        }
+        for (int len = 2; len <= n; len <<= 1)
+        {
+            double ang = -2 * Math.PI / len;
+            for (int i = 0; i < n; i += len)
+                for (int k = 0; k < len / 2; k++)
+                {
+                    double wr = Math.Cos(ang * k), wi = Math.Sin(ang * k);
+                    double ur = re[i + k], ui = im[i + k];
+                    double vr = re[i + k + len / 2] * wr - im[i + k + len / 2] * wi;
+                    double vi = re[i + k + len / 2] * wi + im[i + k + len / 2] * wr;
+                    re[i + k] = ur + vr; im[i + k] = ui + vi;
+                    re[i + k + len / 2] = ur - vr; im[i + k + len / 2] = ui - vi;
+                }
+        }
+        var mag = new double[n / 2];
+        for (int i = 0; i < n / 2; i++) mag[i] = Math.Sqrt(re[i] * re[i] + im[i] * im[i]);
+        return mag;
+    }
+
     /// <summary>The steady part of the sample, long enough for the longest lag.</summary>
     private static double[]? AnalysisSignal(BrrSample s)
     {
