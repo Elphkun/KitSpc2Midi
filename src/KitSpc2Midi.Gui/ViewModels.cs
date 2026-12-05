@@ -26,11 +26,14 @@ public abstract class Observable : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
-/// <summary>One .spc file in the song list.</summary>
+/// <summary>One song in the list: a loose .spc, or one inside an .rsn/.zip/.7z archive.</summary>
 public sealed class SongItem : Observable
 {
     private bool _checked = true;
-    public required string Path { get; init; }
+    public required SpcSource Source { get; init; }
+    /// <summary>A key for the song: the file, plus the song's name inside an archive.</summary>
+    public string Key => Source.ArchivePath != null ? Source.Path + "|" + Source.Name : Source.Path;
+    public string FileName => Source.Name;
     public required string Label { get; init; }
     public bool IsChecked { get => _checked; set => Set(ref _checked, value); }
 }
@@ -302,33 +305,40 @@ public sealed class MainViewModel : Observable
         Status = "Cancelling after this song...";
     }
 
-    /// <summary>Open an .spc file (its whole folder goes in the list, with this one selected) or a folder.</summary>
+    /// <summary>
+    /// Open an .spc file (its whole folder goes in the list, with this one selected), an
+    /// archive (.rsn, .zip, .7z: every song in it), or a folder of SPCs and archives.
+    /// </summary>
     public void Open(string path)
     {
         if (Listening) StopListening();
-        string folder = Directory.Exists(path) ? path : Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
-        var files = Directory.EnumerateFiles(folder, "*.spc").OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
-        if (files.Count == 0) { Status = $"No .spc files in {folder}."; return; }
+        bool archive = File.Exists(path) && SpcArchive.IsArchive(path);
+        string folder = Directory.Exists(path) || archive ? path : Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
+        List<SpcSource> sources;
+        try { sources = SpcSources.Expand(folder); }
+        catch (Exception e) { Status = $"Can't open {Path.GetFileName(path)}: {e.Message}"; return; }
+        if (sources.Count == 0) { Status = $"No SPC songs in {folder}."; return; }
         Folder = folder;
         _cached = null; _cachedKey = null;
         Voices.Clear(); Parts.Clear();
         Songs.Clear();
-        foreach (var f in files)
+        foreach (var src in sources)
         {
-            string label = Path.GetFileNameWithoutExtension(f);
+            string label = src.Name;
             try
             {
-                var spc = SpcFile.Load(f);
+                var spc = src.Load();
                 if (spc.SongTitle.Length > 0) label += "   " + spc.SongTitle;
                 if (spc.PlaySeconds > 0) label += $"   {spc.PlaySeconds / 60}:{spc.PlaySeconds % 60:D2}";
             }
             catch (Exception) { label += "   (can't read)"; }
-            Songs.Add(new SongItem { Path = f, Label = label });
+            Songs.Add(new SongItem { Source = src, Label = label });
         }
-        if (OutputFolder.Length == 0) OutputFolder = folder;
+        if (OutputFolder.Length == 0)
+            OutputFolder = archive ? Path.GetDirectoryName(Path.GetFullPath(path)) ?? "" : Directory.Exists(path) ? path : folder;
         OnPropertyChanged(nameof(HasFile));
-        SelectedSong = Songs.FirstOrDefault(s => string.Equals(s.Path, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)) ?? Songs[0];
-        Status = $"Opened {folder} ({files.Count} songs).";
+        SelectedSong = Songs.FirstOrDefault(s => s.Source.ArchivePath == null && string.Equals(s.Source.Path, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)) ?? Songs[0];
+        Status = $"Opened {Path.GetFileName(folder.TrimEnd('/', '\\'))} ({Songs.Count} songs).";
     }
 
     private void LoadSelected()
@@ -337,12 +347,12 @@ public sealed class MainViewModel : Observable
         if (SelectedSong == null) return;
         try
         {
-            _spc = SpcFile.Load(SelectedSong.Path);
+            _spc = SelectedSong.Source.Load();
             var n = _spc;
             Info = string.Join("   ·   ", new[] { n.GameTitle, n.SongTitle, n.Artist, n.Dumper.Length > 0 ? "dumped by " + n.Dumper : "" }
-                .Where(x => x.Length > 0).DefaultIfEmpty(Path.GetFileName(SelectedSong.Path)));
+                .Where(x => x.Length > 0).DefaultIfEmpty(SelectedSong.FileName));
         }
-        catch (Exception e) { Status = $"Can't read {Path.GetFileName(SelectedSong.Path)}: {e.Message}"; }
+        catch (Exception e) { Status = $"Can't read {SelectedSong.FileName}: {e.Message}"; }
     }
 
     public void SelectAll(bool on) { foreach (var s in Songs) s.IsChecked = on; }
@@ -414,11 +424,11 @@ public sealed class MainViewModel : Observable
         var spc = _spc;
         var item = SelectedSong;
         var settings = BuildSettings();
-        var key = EmulationKey(item.Path, settings);
+        var key = EmulationKey(item.Key, settings);
         var cached = _cachedKey == key ? _cached : null;
         int version = ++_version;
         Busy = true;
-        Status = cached == null ? $"Playing {Path.GetFileName(item.Path)}..." : "Updating the score...";
+        Status = cached == null ? $"Playing {item.FileName}..." : "Updating the score...";
 
         Task.Run(() => cached == null ? SpcSongExporter.Analyze(spc, settings) : SpcSongExporter.Requantize(cached, settings))
             .ContinueWith(t => Dispatcher.UIThread.Post(() =>
@@ -431,7 +441,7 @@ public sealed class MainViewModel : Observable
             UpdateRows(a, settings);
             Analysis = a;
             ShowDetected(a, settings);
-            Status = $"{Path.GetFileName(item.Path)} ready.";
+            Status = $"{item.FileName} ready.";
         }));
     }
 
@@ -589,14 +599,17 @@ public sealed class MainViewModel : Observable
             {
                 if (cancel.IsCancellationRequested) break;
                 var song = songs[i];
-                Status = $"Exporting {Path.GetFileName(song.Path)} ({i + 1} of {songs.Count})...";
+                Status = $"Exporting {song.FileName} ({i + 1} of {songs.Count})...";
+                // Songs from "game.rsn" go in a "game" folder.
+                string home = song.Source.ArchivePath != null ? Path.Combine(folder, Path.GetFileNameWithoutExtension(song.Source.ArchivePath)) : folder;
+                Directory.CreateDirectory(home);
                 var files = await Task.Run(() =>
                 {
-                    var a = cached != null && cachedKey == EmulationKey(song.Path, settings)
+                    var a = cached != null && cachedKey == EmulationKey(song.Key, settings)
                         ? SpcSongExporter.Requantize(cached, settings)
-                        : SpcSongExporter.Analyze(SpcFile.Load(song.Path), settings);
+                        : SpcSongExporter.Analyze(song.Source.Load(), settings);
                     if (SpcSongExporter.IsShort(a.Loop, settings.MinSeconds)) return new List<string>();
-                    return SpcSongExporter.Export(a, Path.Combine(folder, Path.GetFileNameWithoutExtension(song.Path)), settings);
+                    return SpcSongExporter.Export(a, Path.Combine(home, song.FileName), settings);
                 });
                 written.AddRange(files);
                 done++;
@@ -621,7 +634,7 @@ public sealed class MainViewModel : Observable
     public string? WriteTempScore()
     {
         if (Analysis == null || SelectedSong == null) return null;
-        string path = Path.Combine(Path.GetTempPath(), $"{Path.GetFileNameWithoutExtension(SelectedSong.Path)} (preview).musicxml");
+        string path = Path.Combine(Path.GetTempPath(), $"{SelectedSong.FileName} (preview).musicxml");
         MusicXmlWriter.Write(Analysis.Sheet, path, BuildSettings().Notation);
         return path;
     }
@@ -651,7 +664,7 @@ public sealed class MainViewModel : Observable
         if (_playTimer != null) { StopListening(); return; }
         if (Analysis == null || SelectedSong == null) return;
         var analysis = Analysis;
-        string name = Path.GetFileNameWithoutExtension(SelectedSong.Path);
+        string name = SelectedSong.FileName;
         var cancel = _renderCancel = new CancellationTokenSource();
         ListenProgress = 0;
         ListenText = "Rendering...";

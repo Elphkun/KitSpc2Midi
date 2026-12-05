@@ -48,33 +48,40 @@ Step 3 (the readable score) adds:
   with the same instrument that move together become one part with chords; parts are named by
   instrument. The as-played MIDI keeps every voice.
 - **the detail slider**: Readable, Balanced, Detailed or Custom (`--detail` on the command line).
-- **the app** (KitSPC2MIDI.exe): open an `.spc` or a folder of them, pick a song, slide the detail
+- **the app** (KitSPC2MIDI.exe): open an `.spc`, an `.rsn` or a folder of them, pick a song, slide the detail
   level, choose which voices go in the MIDI and the score and each part's staff, see the notes as
   played against the notes as written in the piano roll, listen to the song as the SNES plays
   it, and export the checked songs.
 
 ## The app
 
-Run `KitSPC2MIDI.exe` (the `KitSpc2Midi.Gui` project), or drop an `.spc` file or folder on it.
+Run `KitSPC2MIDI.exe` (the `KitSpc2Midi.Gui` project), or drop an `.spc`, an `.rsn` or a folder on it.
 
 ## Command line
 
 ```
-spc2midi convert <file.spc|folder> [--seconds S] [--out file.mid|folder] [--no-bend] [--no-expression] [--no-snap]
+spc2midi convert <file.spc|file.rsn|folder> [--track N|name] [--seconds S] [--out file.mid|folder] [--no-bend] [--no-expression] [--no-snap]
                  [--piano] [--keep-drums] [--library file.json|folder]... [--soundfont]
                  [--sheet] [--detail readable|balanced|detailed] [--loops N] [--part-files]
                  [--keep-doubles] [--keep-echoes] [--no-chords] [--keep-voices]
                  [--no-triplets] [--no-swing] [--no-realign] [--meter 3/4] [--grid FRAMES]
                  [--units-per-beat N] [--bar-offset N] [--arpeggios chord|last]
                  [--staff auto|single] [--part-staff "Name=bass"] [--split-at C4] [--exclude "Voice 3,Drums"]
-spc2midi info    <file.spc>                     tags, and each sample: pitch, instrument, measurements, fingerprint
-spc2midi library <file.spc|folder> [--out file.json]   starter library file with the guesses filled in
-spc2midi notes   <file.spc> [--seconds S] [--voice N]
-spc2midi wav     <file.spc> [--seconds S] [--out file.wav]
+spc2midi info    <file.spc|file.rsn> [--track N|name]   tags, and each sample: pitch, instrument, measurements, fingerprint
+spc2midi library <file.spc|file.rsn|folder> [--out file.json]   starter library file with the guesses filled in
+spc2midi notes   <file.spc|file.rsn> [--track N|name] [--seconds S] [--voice N]
+spc2midi wav     <file.spc|file.rsn> [--track N|name] [--seconds S] [--out file.wav]
 ```
 
 `--sheet` also writes `<name>.musicxml` and `<name> (quantized).mid`. With loop finding (the
 default), a song plays until it loops; `--seconds` sets the length when no loop is found.
+
+RSN files (a game's SPCs packed as a RAR archive, usually with an `info.txt`) work anywhere an
+SPC does, and so do `.rar`, `.zip` and `.7z` archives of SPCs; folders are searched for both.
+`convert` and `library` take every song in an archive, writing `game.rsn`'s MIDI files to a
+`game` folder beside it. `info`, `notes` and `wav` take one song, picked with `--track` (a
+number from 1, or a name such as `smt-17`). `info` on an archive with no `--track` prints its
+`info.txt` and lists the songs.
 
 ## Building
 
@@ -96,3 +103,4 @@ by the `KITSPC2MIDI_SONGS` environment variable, or in an `SPCs` folder in your 
 
 - SPC700 and DSP emulation: LakeSnes by angelo_wf and contributors, MIT License.
 - Notation and MIDI code: KitsuNeSF2Midi.
+- RSN, RAR, zip and 7z reading: [SharpCompress](https://github.com/adamhathcock/sharpcompress), MIT License.

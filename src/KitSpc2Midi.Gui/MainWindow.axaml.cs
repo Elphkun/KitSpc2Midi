@@ -51,14 +51,14 @@ public partial class MainWindow : Window
         {
             Title = "Open SPC",
             AllowMultiple = false,
-            FileTypeFilter = new[] { new FilePickerFileType("SNES SPC music") { Patterns = new[] { "*.spc" } }, FilePickerFileTypes.All },
+            FileTypeFilter = new[] { new FilePickerFileType("SNES music (SPC, RSN)") { Patterns = new[] { "*.spc", "*.rsn", "*.rar", "*.zip", "*.7z" } }, FilePickerFileTypes.All },
         });
         if (files.Count > 0 && files[0].TryGetLocalPath() is string path) ViewModel.Open(path);
     }
 
     private async void OnOpenFolder(object? sender, RoutedEventArgs e)
     {
-        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Open a folder of SPC files", AllowMultiple = false });
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Open a folder of SPC or RSN files", AllowMultiple = false });
         if (folders.Count > 0 && folders[0].TryGetLocalPath() is string path) ViewModel.Open(path);
     }
 

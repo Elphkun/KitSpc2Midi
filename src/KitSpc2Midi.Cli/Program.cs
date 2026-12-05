@@ -39,10 +39,15 @@ using KitSpc2Midi.Core.Spc;
 //   spc2midi notes   <file.spc> [--seconds S] [--voice N]   the notes found, voice by voice
 //   spc2midi wav     <file.spc> [--seconds S] [--out file.wav]  the emulated audio, to check against a player
 // Voices are numbered from 1.
+// Anywhere an SPC goes, an .rsn file works too (a game's SPCs packed as a RAR archive; .rar, .zip
+// and .7z open the same way), and folders are searched for both. convert and library take every
+// song in it; info, notes and wav take one, picked with --track N (from 1) or --track name.
+// "info" on an archive with no --track prints its info.txt and lists the songs.
+// Songs converted from "game.rsn" are written to a "game" folder beside it unless --out is given.
 
 if (args.Length < 2)
 {
-    Console.Error.WriteLine("Usage: spc2midi <convert|info|notes|library|wav> <file.spc|folder> [--seconds S] [--out path] [--voice N] [--no-bend] [--no-expression] [--no-snap]");
+    Console.Error.WriteLine("Usage: spc2midi <convert|info|notes|library|wav> <file.spc|file.rsn|folder> [--track N|name] [--seconds S] [--out path] [--voice N] [--no-bend] [--no-expression] [--no-snap]");
     return 1;
 }
 
@@ -50,6 +55,7 @@ string command = args[0].ToLowerInvariant();
 string path = args[1];
 double? secondsArg = null;
 string? outPath = null;
+string? trackArg = null;
 int? voiceArg = null;
 bool bend = true, expression = true, snap = true, piano = false, keepDrums = false, soundfont = false;
 var libraryPaths = new List<string>();
@@ -68,6 +74,7 @@ for (int i = 2; i < args.Length; i++)
     {
         case "--seconds": secondsArg = double.Parse(args[++i], CultureInfo.InvariantCulture); break;
         case "--out": outPath = args[++i]; break;
+        case "--track": trackArg = args[++i]; break;
         case "--voice": voiceArg = int.Parse(args[++i]) - 1; break;
         case "--no-bend": bend = false; break;
         case "--no-expression": expression = false; break;
@@ -133,15 +140,28 @@ try
     {
         case "convert":
             {
-                var files = Directory.Exists(path)
-                    ? Directory.GetFiles(path, "*.spc").OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList()
-                    : new List<string> { path };
-                foreach (var file in files) Convert(file, files.Count > 1);
+                var sources = SpcSources.Expand(path);
+                if (trackArg != null) sources = new List<SpcSource> { SpcSources.Pick(sources, trackArg) };
+                if (sources.Count == 0) { Console.Error.WriteLine($"No SPC files in {path}"); return 1; }
+                foreach (var source in sources) Convert(source, sources.Count > 1);
                 return 0;
             }
         case "info":
             {
-                var spc = SpcFile.Load(path);
+                var sources = SpcSources.Expand(path);
+                if (trackArg == null && SpcArchive.IsArchive(path) && sources.Count != 1)
+                {
+                    var archive = SpcArchive.Open(path);
+                    if (archive.Info != null) Console.WriteLine(archive.Info.TrimEnd() + Environment.NewLine);
+                    Console.WriteLine($"{sources.Count} songs (pick one with --track N or --track name for details):");
+                    for (int i = 0; i < sources.Count; i++)
+                    {
+                        var s = sources[i].Load();
+                        Console.WriteLine($"  {i + 1,3}  {sources[i].Name,-16} {s.SongTitle,-32} {(s.PlaySeconds > 0 ? $"{s.PlaySeconds} s" : "")}");
+                    }
+                    return 0;
+                }
+                var spc = SpcSources.Pick(sources, trackArg).Load();
                 Console.WriteLine($"Song:    {spc.SongTitle}");
                 Console.WriteLine($"Game:    {spc.GameTitle}");
                 Console.WriteLine($"Artist:  {spc.Artist}");
@@ -171,14 +191,13 @@ try
             }
         case "library":
             {
-                var files = Directory.Exists(path)
-                    ? Directory.GetFiles(path, "*.spc").OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList()
-                    : new List<string> { path };
+                var files = SpcSources.Expand(path);
+                if (trackArg != null) files = new List<SpcSource> { SpcSources.Pick(files, trackArg) };
                 var entries = new Dictionary<string, LibraryEntry>();
                 string game = "";
                 foreach (var file in files)
                 {
-                    var spc = SpcFile.Load(file);
+                    var spc = file.Load();
                     game = spc.GameTitle.Length > 0 ? spc.GameTitle : game;
                     var song = new SpcMidiConverter(options).ExtractNotes(SpcPlayer.Play(spc, SecondsFor(spc)));
                     foreach (var s in song.Log.Samples.All.OrderBy(s => s.Index))
@@ -195,7 +214,7 @@ try
                             Source = $"{spc.Title} (sample {s.Index:X2})",
                         };
                     }
-                    Console.WriteLine($"{Path.GetFileName(file)}: {song.Log.Samples.All.Count} samples");
+                    Console.WriteLine($"{file.Name}: {song.Log.Samples.All.Count} samples");
                 }
                 string name = string.Concat((game.Length > 0 ? game : Path.GetFileNameWithoutExtension(path)).Split(Path.GetInvalidFileNameChars()));
                 string o = outPath ?? Path.Combine(InstrumentLibrary.UserFolder, name + ".json");
@@ -209,7 +228,7 @@ try
             }
         case "notes":
             {
-                var spc = SpcFile.Load(path);
+                var spc = SpcSources.Pick(SpcSources.Expand(path), trackArg).Load();
                 var song = new SpcMidiConverter(options).ExtractNotes(SpcPlayer.Play(spc, SecondsFor(spc)));
                 foreach (var vn in song.Voices)
                 {
@@ -225,9 +244,10 @@ try
             }
         case "wav":
             {
-                var spc = SpcFile.Load(path);
+                var source = SpcSources.Pick(SpcSources.Expand(path), trackArg);
+                var spc = source.Load();
                 var log = SpcPlayer.Play(spc, SecondsFor(spc), keepAudio: true);
-                string o = outPath ?? Path.ChangeExtension(path, ".wav");
+                string o = outPath ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(source.Path))!, source.Name + ".wav");
                 SpcPlayer.WriteWav(o, log.Audio!);
                 Console.WriteLine($"Wrote {o} ({log.Seconds:F0} s)");
                 return 0;
@@ -282,14 +302,17 @@ ExportSettings Settings()
     return st;
 }
 
-void Convert(string file, bool batch)
+void Convert(SpcSource source, bool batch)
 {
-    var spc = SpcFile.Load(file);
+    var spc = source.Load();
     var settings = Settings();
-    string name = Path.GetFileNameWithoutExtension(file);
-    string target = outPath == null ? Path.ChangeExtension(file, ".mid")
+    string name = source.Name;
+    // Loose SPCs get their MIDI beside them; songs from "game.rsn" go in a "game" folder beside it.
+    string home = Path.GetDirectoryName(Path.GetFullPath(source.Path))!;
+    if (source.ArchivePath != null) home = Path.Combine(home, Path.GetFileNameWithoutExtension(source.ArchivePath));
+    string target = outPath == null ? Path.Combine(home, name + ".mid")
         : batch || Directory.Exists(outPath) ? Path.Combine(outPath, name + ".mid") : outPath;
-    if (batch && outPath != null) Directory.CreateDirectory(outPath);
+    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(target))!);
     string stem = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(target))!, Path.GetFileNameWithoutExtension(target));
 
     var a = SpcSongExporter.Analyze(spc, settings);
