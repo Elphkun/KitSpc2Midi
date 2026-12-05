@@ -21,6 +21,11 @@ public sealed class ExtractionOptions
     /// <summary>A pitch change this soon after a key-on (ticks of 1 ms) is the driver finishing the key-on, not a new note.</summary>
     public int SettleTicks { get; init; } = 8;
     /// <summary>
+    /// A pitch change this soon before a key-on (ticks of 1 ms) is the driver setting up that
+    /// key-on's note, not a new note of its own.
+    /// </summary>
+    public int SetUpTicks { get; init; } = 24;
+    /// <summary>
     /// How long (ticks of 1 ms) a keyed-on voice may stay below <see cref="SilenceLevel"/> while its
     /// envelope rises before the key-on counts as silent. Slow ADSR/GAIN attacks (pads, drones)
     /// take hundreds of ms to become audible.
@@ -140,7 +145,7 @@ public sealed class SpcNoteExtractor
         {
             int i = Array.BinarySearch(keyOnTicks, t + 1);
             if (i < 0) i = ~i;
-            return i < keyOnTicks.Length && keyOnTicks[i] <= t + _o.SettleTicks;
+            return i < keyOnTicks.Length && keyOnTicks[i] <= t + _o.SetUpTicks;
         }
 
         for (int t = 0; t < log.Ticks; t++)
@@ -176,6 +181,9 @@ public sealed class SpcNoteExtractor
             else if (cur.Points.Count > 0 && Math.Abs(pitch - lastPitch) >= _o.JumpThreshold && !s.Noise && KeyOnSoon(t))
             {
                 // Drivers also set the next note's pitch just before keying it on: the old note ends at that key-on.
+                // Super Street Fighter II does it 10-15 ms ahead, which wrote a 3 ms note before nearly
+                // every note of the lead. (A new sample number alone doesn't mean that: Secret of
+                // Evermore plays legato lines by changing sample and pitch with no key-on.)
                 continue;
             }
             else if (cur.Points.Count > 0 && Math.Abs(pitch - lastPitch) >= _o.JumpThreshold && !s.Noise)

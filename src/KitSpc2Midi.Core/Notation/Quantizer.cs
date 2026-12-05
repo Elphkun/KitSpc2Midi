@@ -23,7 +23,7 @@ public sealed class QNote
     public required int Length { get; set; }
     /// <summary>MIDI keys; more than one makes a chord.</summary>
     public required List<int> Keys { get; init; }
-    public int Volume { get; init; }
+    public int Volume { get; set; }
     public PitchShape Shape { get; init; }
     /// <summary>The upper note of a trill on this note, if it is one.</summary>
     public int? TrillUpper { get; init; }
@@ -250,9 +250,32 @@ public static class Quantizer
         var q = new QSong { Title = title, Composer = composer, Grid = grid, MeterScores = meter?.Scores, Shifts = shifts };
         q.Parts.AddRange(parts);
         q.OffGridNotes = offGrid;
+        BalanceParts(q.Parts);
 
         (q.KeyFifths, q.KeyIsMinor) = KeyFinder.Find(q.Parts.Where(p => !p.IsDrums).SelectMany(p => p.Notes));
         return q;
+    }
+
+    /// <summary>The volume (0-15) a part's usual loud notes are written at: mf, about velocity 104.</summary>
+    public const int PartLevel = 10;
+
+    /// <summary>
+    /// Bring every pitched part to the same level, keeping the dynamics inside it. The chip's
+    /// volumes don't carry over to other instruments: a lead the driver plays quietly can be a
+    /// loud, bright sample (Super Street Fighter II's "Balrog": the organ lead came out p under
+    /// an f piano and was lost in MuseScore). The SNES MIDI keeps the chip's own levels.
+    /// </summary>
+    public static void BalanceParts(IEnumerable<QPart> parts)
+    {
+        foreach (var p in parts.Where(p => !p.IsDrums && p.Notes.Count > 0))
+        {
+            // The part's usual loud note: the 90th percentile, so a few accents don't set it.
+            var sorted = p.Notes.Select(n => n.Volume).OrderBy(v => v).ToList();
+            int usual = sorted[(int)Math.Floor(0.9 * (sorted.Count - 1))];
+            if (usual <= 0) continue;
+            double gain = (double)PartLevel / usual;
+            foreach (var n in p.Notes) n.Volume = Math.Clamp((int)Math.Round(n.Volume * gain), 1, 15);
+        }
     }
 
     /// <summary>
