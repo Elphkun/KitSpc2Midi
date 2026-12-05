@@ -44,6 +44,35 @@ internal sealed class Apu : ISpcBus
     /// <summary>Called after every DSP sample.</summary>
     public Action? SampleDone;
 
+    // ---- Port echo ----
+    // An SPC file has no main CPU. Most drivers play on their own and only poll the ports for
+    // commands, but a few stop and wait for the main CPU to answer: Clay Fighter's fight themes
+    // write $66 to port 3 and spin until the main CPU writes $66 back. Standing in for the main
+    // CPU there is safe only in that exact pattern, so the echo needs all of: the driver keeps
+    // writing a value to an out port, keeps reading the same in port, and does nothing else
+    // (no timer reads, no DSP writes) for a while. A driver idling in its main loop reads its
+    // timers, and one that hands over acknowledgements doesn't wait for them, so neither is touched.
+
+    /// <summary>Answer a driver that spins waiting for the main CPU to echo a port value.</summary>
+    public bool EchoPorts = true;
+    /// <summary>How many reads of the port, with nothing else going on, count as waiting.</summary>
+    public const int EchoAfterReads = 2000;
+    /// <summary>How many times the ports were echoed.</summary>
+    public int Echoes { get; private set; }
+    private int spinPort = -1, spinReads;
+    private bool spinWrote;
+
+    private void SpinBreak() { spinPort = -1; spinReads = 0; spinWrote = false; }
+
+    private void SpinRead(int port)
+    {
+        if (port != spinPort) { spinPort = port; spinReads = 0; spinWrote = false; }
+        if (++spinReads < EchoAfterReads || !spinWrote || inPorts[port] == OutPorts[port]) return;
+        inPorts[port] = OutPorts[port];
+        Echoes++;
+        SpinBreak();
+    }
+
     public Apu()
     {
         Cpu = new Spc700(this);
@@ -139,9 +168,13 @@ internal sealed class Apu : ISpcBus
             case 0xf0: case 0xf1: case 0xfa: case 0xfb: case 0xfc: return 0;
             case 0xf2: return dspAdr;
             case 0xf3: return Dsp.Read(dspAdr & 0x7f);
-            case 0xf4: case 0xf5: case 0xf6: case 0xf7: case 0xf8: case 0xf9: return inPorts[adr - 0xf4];
+            case 0xf4: case 0xf5: case 0xf6: case 0xf7:
+                if (EchoPorts) SpinRead(adr - 0xf4);
+                return inPorts[adr - 0xf4];
+            case 0xf8: case 0xf9: return inPorts[adr - 0xf4];
             case 0xfd: case 0xfe: case 0xff:
                 {
+                    SpinBreak();
                     int ret = timer[adr - 0xfd].counter;
                     timer[adr - 0xfd].counter = 0;
                     return ret;
@@ -175,11 +208,15 @@ internal sealed class Apu : ISpcBus
             case 0xf3:
                 if (dspAdr < 0x80)
                 {
+                    SpinBreak();
                     Dsp.Write(dspAdr, val);
                     DspWritten?.Invoke(dspAdr, val);
                 }
                 break;
-            case 0xf4: case 0xf5: case 0xf6: case 0xf7: OutPorts[adr - 0xf4] = (byte)val; break;
+            case 0xf4: case 0xf5: case 0xf6: case 0xf7:
+                OutPorts[adr - 0xf4] = (byte)val;
+                if (adr - 0xf4 == spinPort) spinWrote = true;
+                break;
             case 0xf8: case 0xf9: inPorts[adr - 0xf4] = (byte)val; break;
             case 0xfa: case 0xfb: case 0xfc: timer[adr - 0xfa].target = val; break;
         }

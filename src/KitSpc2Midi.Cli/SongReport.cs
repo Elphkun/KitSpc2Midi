@@ -8,13 +8,13 @@ using KitSpc2Midi.Core.Spc;
 internal static class SongReport
 {
     internal sealed record Row(string Source, string Track, string Title, string Loop, double Intro, double LoopLength,
-        double Bpm, string Meter, double Fit, int Voices, int Notes, int DrumHits, string Instruments, string Error, double Seconds, int TagSeconds = 0)
+        double Bpm, string Meter, double Fit, int Voices, int Notes, int DrumHits, string Instruments, string Error, double Seconds, int TagSeconds = 0, int Tempos = 1)
     {
         public bool LoopFound => Loop is "loops" or "ends";
 
         public string Line() => Error.Length > 0
             ? $"{Track,-22} ERROR {Error}"
-            : $"{Track,-22} {Cut(Title, 28),-28} {LoopText(),-22} {(TagSeconds > 0 ? TagSeconds + "s" : ""),5} {Bpm,6:F1} {Meter,-5} {Fit,5:P0} {Voices,2}v {Notes,5}n {DrumHits,5}d  {Instruments}";
+            : $"{Track,-22} {Cut(Title, 28),-28} {LoopText(),-22} {(TagSeconds > 0 ? TagSeconds + "s" : ""),5} {Bpm,6:F1}{(Tempos > 1 ? "~" + Tempos : ""),-3} {Meter,-5} {Fit,5:P0} {Voices,2}v {Notes,5}n {DrumHits,5}d  {Instruments}";
 
         private string LoopText() => Loop switch
         {
@@ -26,11 +26,11 @@ internal static class SongReport
         public string Csv() => string.Join(",", new[]
         {
             Q(Source), Q(Track), Q(Title), Loop, F(Intro), F(LoopLength), F(Bpm), Meter, F(Fit), Voices.ToString(), Notes.ToString(),
-            DrumHits.ToString(), Q(Instruments), Q(Error), F(Seconds), TagSeconds.ToString(),
+            DrumHits.ToString(), Q(Instruments), Q(Error), F(Seconds), TagSeconds.ToString(), Tempos.ToString(),
         });
     }
 
-    public const string CsvHeader = "source,track,title,loop,intro_s,loop_s,bpm,meter,grid_fit,voices,notes,drum_hits,instruments,error,run_s,tag_s";
+    public const string CsvHeader = "source,track,title,loop,intro_s,loop_s,bpm,meter,grid_fit,voices,notes,drum_hits,instruments,error,run_s,tag_s,tempos";
 
     public static string Header() =>
         $"{"Track",-22} {"Title",-28} {"Loop",-22} {"Tag",5} {"BPM",6} {"Meter",-5} {"Fit",5} {"Vo",3} {"Notes",6} {"Drums",6}  Instruments (voice:program)";
@@ -60,7 +60,7 @@ internal static class SongReport
             string loop = a.Loop.Kind switch { LoopKind.Loops => "loops", LoopKind.Ends => "ends", _ => "none" };
             double intro = a.Loop.Kind == LoopKind.Ends ? a.Loop.EndSeconds : a.Loop.StartSeconds;
             return new Row(src, source.Name, SpcSongExporter.Title(spc, source.Name), loop, intro, a.Loop.LengthSeconds,
-                g.BeatBpm, g.Meter, g.Fit, voices.Count, notes, hits, string.Join("; ", voices), "", sw.Elapsed.TotalSeconds, spc.PlaySeconds);
+                g.BeatBpm, g.Meter, g.Fit, voices.Count, notes, hits, string.Join("; ", voices), "", sw.Elapsed.TotalSeconds, spc.PlaySeconds, Math.Max(1, g.Sections.Count));
         }
         catch (Exception e)
         {

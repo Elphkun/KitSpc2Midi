@@ -46,6 +46,37 @@ public static class SpcLoopFinder
         events.Sort((a, b) => a.Tick.CompareTo(b.Tick));
         if (events.Count < 8) return LoopInfo.NotFound;
 
+        var found = Search(log, events);
+        if (found.Kind != LoopKind.None) return found;
+        // Some drivers key a sound on at a random pitch every time (Battle Cars' engine noise),
+        // so it never meets its twin and no pass repeats. Only if nothing was found: match those
+        // sounds by their timing alone, and ask for more of the song to repeat.
+        var wild = ErraticSamples(events);
+        if (wild.Count == 0) return found;
+        var loose = events.Select(e => wild.Contains(e.Sample) ? e with { Key = WildKey } : e).ToList();
+        var looseFound = Search(log, loose, passes: LoosePasses);
+        // A loop that only starts near the end of the log is a stray pattern after the song
+        // (Doom's "Nobody Told Me About id"), not the song's loop.
+        return looseFound.Kind == LoopKind.Loops && looseFound.StartSeconds > log.Ticks * VoiceLog.TickSeconds / 2 ? found : looseFound;
+    }
+
+    private const int WildKey = int.MinValue;
+    /// <summary>Whole passes that must repeat when some sounds are matched by timing alone.</summary>
+    private const double LoosePasses = 1.2;
+
+    /// <summary>
+    /// Samples keyed on at many pitches, none of them often: at least 16 key-ons on 12 or more
+    /// pitches (in quarter tones), the most common under a quarter of them. A drum or a bass
+    /// line is never one; a sound that starts partway through a slide is.
+    /// </summary>
+    private static HashSet<int> ErraticSamples(List<Event> events) =>
+        events.GroupBy(e => e.Sample)
+            .Where(g => g.Count() >= 16 && g.Select(e => e.Key).Distinct().Count() >= 12
+                && g.GroupBy(e => e.Key).Max(k => k.Count()) * 4 < g.Count())
+            .Select(g => g.Key).ToHashSet();
+
+    private static LoopInfo Search(VoiceLog log, List<Event> events, double passes = 1)
+    {
         // Where each (sample, key) is keyed on, for finding a key-on's twin one pass later.
         var at = events.GroupBy(e => (e.Sample, e.Key)).ToDictionary(g => g.Key, g => g.Select(e => e.Tick).ToArray());
         bool HasTwin(Event e, int period)
@@ -79,7 +110,7 @@ public static class SpcLoopFinder
                 if (events[b].Sample != events[a].Sample || events[b].Key != events[a].Key) continue;
                 int period = events[a].Tick - events[b].Tick;
                 if (period < minTicks) continue;
-                if (2 * period > events[last].Tick) break;      // no room for a whole pass to repeat
+                if ((1 + passes) * period > events[last].Tick) break; // no room for the passes to repeat
                 candidates.Add(period);
             }
         foreach (int period in candidates.OrderBy(p => p))
@@ -110,7 +141,7 @@ public static class SpcLoopFinder
                 if (k > lastChecked) continue;
                 start = events[k].Tick;
             }
-            if (events[lastChecked].Tick - start < period - TimingSlack) continue; // not even one whole pass repeats
+            if (events[lastChecked].Tick - start < passes * period - TimingSlack) continue; // not enough of the song repeats
             if (start < bestStart - ClearlyEarlier) { bestPeriod = period; bestStart = start; }
         }
         if (bestPeriod == 0) return LoopInfo.NotFound;

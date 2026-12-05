@@ -137,4 +137,35 @@ public class LibraryTests
         if (AnalyzeTrack("ff6.rsn", "ff6-314e") is not { } a) return;
         AssertLoop(a, 18.0, 152.9, slack: 0.5);
     }
+
+    [Fact]
+    public void ForestInterludeFollowsItsTempoChanges()
+    {
+        // Donkey Kong Country, song 17: its stretches pick out different note values of the
+        // same tempo (121 and 80.5 ms steps), and then it speeds up by 6 %. One steady grid
+        // fitted 76 %; the tempo map has to see past the note values to the real change.
+        if (AnalyzeTrack("dkc.rsn", "dkc-17") is not { } a) return;
+        var g = a.Sheet.Grid;
+        Assert.True(g.HasTempoChanges);
+        Assert.True(g.Fit >= 0.85, $"grid fit {g.Fit:P0}");
+    }
+
+    [Fact]
+    public void ClayFighterFightThemePlays()
+    {
+        // The fight themes write $66 to port 3 and wait for the main CPU to write it back;
+        // with no main CPU in an SPC they stopped after a note or two.
+        if (AnalyzeTrack("clay.rsn", "clay-06") is not { } a) return;
+        Assert.True(a.Song.Notes.Tonal.Sum(c => c.Notes.Count) > 500);
+        AssertLoop(a, 0, 61.1, slack: 0.5);
+    }
+
+    [Fact]
+    public void BattleCarsLoopsDespiteRandomPitches()
+    {
+        // An engine-noise sample is keyed on partway through a slide, at a different pitch
+        // every pass; matched by its timing alone the song loops where the tag says (2 passes).
+        if (AnalyzeTrack("bcar.rsn", "bcar-02") is not { } a) return;
+        AssertLoop(a, 0, 92.7, slack: 0.5);
+    }
 }
