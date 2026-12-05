@@ -128,6 +128,9 @@ public sealed class MainViewModel : Observable
     {
         _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _debounce.Tick += (_, _) => { _debounce.Stop(); Refresh(); };
+        // Start on Readable, with its options set.
+        _detail = 3;
+        Detail = 0;
     }
 
     public ObservableCollection<SongItem> Songs { get; } = new();

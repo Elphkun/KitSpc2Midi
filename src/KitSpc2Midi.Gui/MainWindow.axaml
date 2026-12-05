@@ -159,7 +159,9 @@
     </ScrollViewer>
 
     <!-- Voices, parts and preview -->
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
+    <Grid RowDefinitions="Auto,*">
+      <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto" Margin="0,0,12,0">
       <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,6">
         <TextBlock Text="Voices" Classes="h" Margin="0" VerticalAlignment="Center" />
         <TextBlock Grid.Column="1" Text="Only: export just that voice (press again for all)." Classes="hint" VerticalAlignment="Center" Margin="12,0,0,0" />
@@ -198,7 +200,9 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-      <DockPanel Grid.Row="5" Margin="0,10,0,0">
+      </Grid>
+      </ScrollViewer>
+      <DockPanel Grid.Row="1" Margin="0,10,0,0">
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="Preview" Classes="h" Margin="0" />
@@ -208,7 +212,6 @@
             </StackPanel>
           </Grid>
           <TextBlock Text="{Binding Detected}" Classes="hint" />
-          <TextBlock Text="{Binding Arrangement}" Classes="hint" />
           <TextBlock Text="Outlines are the notes as played; filled blocks are the notes as written. Bar numbers run along the top." Classes="hint" />
         </StackPanel>
         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">

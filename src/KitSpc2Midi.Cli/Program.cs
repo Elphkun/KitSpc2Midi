@@ -28,7 +28,7 @@ using KitSpc2Midi.Core.Spc;
 //                                          (F in 1/60 s steps, as KitsuNeSF2Midi)
 //     --no-triplets, --no-swing, --no-realign, --arpeggios chord|last
 //     --staff auto|single, --part-staff "Name=mode", --split-at C4, --strict-split
-//     --exclude "Part,Part"                leave parts out of the score
+//     --exclude "Voice 3,Drums"            leave voices (or score parts, by name) out of the score
 //     --part-files                         also write each part as its own "<name> - <part>.musicxml"
 //     --min-seconds N                      skip songs shorter than N seconds before they repeat or stop
 //   spc2midi info    <file.spc>                        tags, and each sample: pitch, instrument, fingerprint
