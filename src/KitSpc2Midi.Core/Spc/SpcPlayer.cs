@@ -37,6 +37,8 @@ public sealed class VoiceLog
     public required SampleBank Samples { get; init; }
     /// <summary>The DSP's stereo output (interleaved L/R at 32 kHz), when asked for.</summary>
     public short[]? Audio { get; init; }
+    /// <summary>The echo settings over the song.</summary>
+    public EchoTimeline Echo { get; init; } = EchoTimeline.None;
 
     public double Seconds => Ticks * TickSeconds;
 }
@@ -68,8 +70,10 @@ public static class SpcPlayer
             keyOns[v].Add(new KeyOn(t, c.srcn, c.pitch));
             bank.Note(apu.Ram, dsp.dirPage, c.srcn);
         };
+        var echo = new EchoTimeline(spc.DspRegisters);
         apu.DspWritten = (adr, val) =>
         {
+            echo.Write(Math.Min(tick, ticks - 1), adr & 0x7F, val);
             // A key-off counts when it releases a voice that is sounding.
             if (adr != 0x5c || val == 0) return;
             for (int v = 0; v < 8; v++)
@@ -101,7 +105,7 @@ public static class SpcPlayer
         for (int v = 0; v < 8; v++)
             keyOffs[v].RemoveAll(t => states[v][t].Envelope == 0);
 
-        return new VoiceLog { Ticks = ticks, States = states, KeyOns = keyOns, KeyOffs = keyOffs, Samples = bank, Audio = audio };
+        return new VoiceLog { Ticks = ticks, States = states, KeyOns = keyOns, KeyOffs = keyOffs, Samples = bank, Audio = audio, Echo = echo };
     }
 
     /// <summary>Write the DSP output as a 16-bit stereo 32 kHz WAV file.</summary>

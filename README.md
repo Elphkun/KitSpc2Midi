@@ -47,6 +47,9 @@ Step 3 (the readable score) adds:
   notes a moment later (even spread over several voices), is left out of the score; voices
   with the same instrument that move together become one part with chords; parts are named by
   instrument. The as-played MIDI keeps every voice.
+- **notes held through the echo**: SNES drivers often cut a note short and let the DSP echo (the
+  chip's reverb) carry it. Readable and Balanced write such a note as long as the echo keeps it
+  sounding, up to the voice's next note; Detailed and the as-played MIDI keep the chip's lengths.
 - **the detail slider**: Readable, Balanced, Detailed or Custom (`--detail` on the command line).
 - **the app** (KitSPC2MIDI.exe): open an `.spc`, an `.rsn` or a folder of them, pick a song, slide the detail
   level, choose which voices go in the MIDI and the score and each part's staff, see the notes as
@@ -75,7 +78,7 @@ Run `KitSPC2MIDI.exe` (the `KitSpc2Midi.Gui` project), or drop an `.spc`, an `.r
 spc2midi convert <file.spc|file.rsn|folder> [--track N|name] [--seconds S] [--out file.mid|folder] [--no-bend] [--no-expression] [--no-snap]
                  [--piano] [--keep-drums] [--library file.json|folder]... [--soundfont]
                  [--sheet] [--detail readable|balanced|detailed] [--loops N] [--part-files]
-                 [--keep-doubles] [--keep-echoes] [--no-chords] [--keep-voices]
+                 [--keep-doubles] [--keep-echoes] [--no-chords] [--keep-voices] [--no-echo-hold]
                  [--no-triplets] [--no-swing] [--no-realign] [--meter 3/4] [--grid FRAMES]
                  [--units-per-beat N] [--bar-offset N] [--arpeggios chord|last]
                  [--staff auto|single] [--part-staff "Name=bass"] [--split-at C4] [--exclude "Voice 3,Drums"]
