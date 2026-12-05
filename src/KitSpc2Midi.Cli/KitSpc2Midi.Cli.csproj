@@ -4,6 +4,11 @@
     <ProjectReference Include="..\KitSpc2Midi.Core\KitSpc2Midi.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Library files that ship with the program. -->
+    <None Include="..\..\library\**\*.json" Link="library\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>spc2midi</AssemblyName>

@@ -1,0 +1,133 @@
+using KitSpc2Midi.Core.Spc;
+
+namespace KitSpc2Midi.Core.Instruments;
+
+/// <summary>How one sample is written: a General MIDI instrument, or a drum key.</summary>
+public sealed record SampleInstrument
+{
+    public required int Index { get; init; }
+    public required string Hash { get; init; }
+    public required string Name { get; init; }
+    /// <summary>General MIDI program (tonal samples).</summary>
+    public int Program { get; init; }
+    public bool IsDrum { get; init; }
+    /// <summary>General MIDI drum key (drum samples).</summary>
+    public int DrumKey { get; init; }
+    /// <summary>Semitones added to every note (a library fix for an octave error).</summary>
+    public double Transpose { get; init; }
+    /// <summary>True when a library entry decided this, false when it's the built-in guess.</summary>
+    public bool FromLibrary { get; init; }
+    /// <summary>Why the guess came out this way, in a few words.</summary>
+    public string Reason { get; init; } = "";
+
+    public string Describe() => IsDrum ? $"drum {DrumKey} {GeneralMidi.DrumName(DrumKey)}" : $"program {Program} {GeneralMidi.ProgramName(Program)}";
+}
+
+/// <summary>
+/// Suggests an instrument for each sample from what it sounds like (<see cref="SampleFeatures"/>),
+/// unless a library entry says what it is. The guesses are broad strokes: families
+/// (organ, strings, bass, flute, brass, plucked) rather than exact instruments. The library is
+/// where a person makes them right.
+/// </summary>
+public static class InstrumentGuesser
+{
+    public static Dictionary<int, SampleInstrument> Assign(SampleBank bank, IReadOnlyDictionary<int, SampleFeatures> features, InstrumentLibrary? library)
+    {
+        var result = new Dictionary<int, SampleInstrument>();
+        var usedDrumKeys = new HashSet<int>();
+        // Library entries first, so guessed drums don't take keys the library gave out.
+        foreach (var s in bank.All.OrderBy(s => s.Index))
+        {
+            var e = library?.Find(s.Hash);
+            if (e == null) continue;
+            var guess = Guess(s, features[s.Index], usedDrumKeys, reserve: false);
+            bool drum = e.DrumKey != null || (guess.IsDrum && e.Tonal != true);
+            var inst = guess with
+            {
+                Name = e.Name ?? guess.Name,
+                Program = e.Program ?? guess.Program,
+                IsDrum = drum,
+                DrumKey = e.DrumKey ?? guess.DrumKey,
+                Transpose = e.Transpose ?? 0,
+                FromLibrary = true,
+                Reason = "library",
+            };
+            if (inst.IsDrum) usedDrumKeys.Add(inst.DrumKey);
+            result[s.Index] = inst;
+        }
+        foreach (var s in bank.All.OrderBy(s => s.Index))
+        {
+            if (result.ContainsKey(s.Index)) continue;
+            result[s.Index] = Guess(s, features[s.Index], usedDrumKeys, reserve: true);
+        }
+        return result;
+    }
+
+    private static SampleInstrument Guess(BrrSample s, SampleFeatures f, HashSet<int> usedDrumKeys, bool reserve)
+    {
+        SampleInstrument Tonal(int program, string why) => new()
+        {
+            Index = s.Index, Hash = s.Hash, Name = GeneralMidi.ProgramName(program), Program = program, Reason = why,
+        };
+
+        if (!f.Pitched)
+        {
+            int key = DrumKey(f, usedDrumKeys);
+            if (reserve) usedDrumKeys.Add(key);
+            return new SampleInstrument
+            {
+                Index = s.Index, Hash = s.Hash, Name = GeneralMidi.DrumName(key), IsDrum = true, DrumKey = key, Program = 0,
+                Reason = $"no steady pitch; {f.CrossingsPerSecond:F0} crossings/s, {(s.Loops ? "looped" : $"{f.ShotSeconds:F2} s one-shot")}",
+            };
+        }
+
+        int median = f.MedianKey ?? 60;
+        bool slowAttack = f.AttackSeconds >= 0.06;
+        // Held: still at least 60 % of its peak 0.3 s in. Decaying: under 35 % (or gone).
+        bool held = f.HeldLevel is double h1 && h1 >= 0.6;
+        bool decays = !s.Loops || (f.HeldLevel is double h2 && h2 < 0.35);
+        bool pure = f.Fundamental >= 0.8;
+        bool hollow = f.OddEvenRatio >= 4 && f.Brightness >= 1.8;
+        bool bright = f.Brightness >= 3.5;
+
+        if (median < 48)
+        {
+            if (decays) return Tonal(33, "low, plucked");
+            if (hollow || bright) return Tonal(38, "low, sustained, buzzy");
+            return Tonal(32, "low, sustained");
+        }
+        if (decays)
+        {
+            if (pure) return Tonal(median >= 72 ? 9 : 11, "plucked/struck, nearly pure tone");
+            if (f.NoteSeconds < 0.25 && median >= 60 && !s.Loops) return Tonal(45, "short plucked notes");
+            return Tonal(bright ? 6 : 0, bright ? "plucked, bright" : "plucked/struck");
+        }
+        if (slowAttack)
+        {
+            if (pure) return Tonal(89, "slow attack, soft tone");
+            return Tonal(48, "slow attack, sustained");
+        }
+        // A pure tone that starts at once and holds dead steady (no vibrato) is an organ flue pipe; with vibrato or a soft start, a flute.
+        if (pure && held && f.HeldLevel >= 0.9 && f.AttackSeconds < 0.015 && f.Vibrato < 0.2) return Tonal(19, "sustained, pure, steady: organ-like");
+        if (pure) return Tonal(73, "sustained, nearly pure tone");
+        if (hollow) return Tonal(median >= 72 ? 80 : 71, "sustained, hollow (odd harmonics)");
+        if (held && f.HeldLevel >= 0.9 && !bright) return Tonal(19, "sustained, held flat, organ-like");
+        if (bright) return Tonal(median >= 66 ? 56 : 61, "sustained, bright");
+        if (held) return Tonal(19, "sustained, held flat");
+        return Tonal(48, "sustained");
+    }
+
+    /// <summary>A General MIDI drum key for an unpitched sample, kept distinct from keys already used.</summary>
+    private static int DrumKey(SampleFeatures f, HashSet<int> used)
+    {
+        double z = f.CrossingsPerSecond;
+        int[] choices;
+        if (!f.Loops && f.ShotSeconds > 0 && z < 1500) choices = new[] { 36, 35, 45, 41, 47 };        // low thud: kick, then toms
+        else if (z < 5000) choices = f.ShotSeconds > 0.6 ? new[] { 49, 57, 52 } : new[] { 38, 40, 39, 37 }; // mid noise: snare (long = crash)
+        else if (f.Loops || f.ShotSeconds > 0.4) choices = new[] { 49, 51, 57, 55, 46 };                  // bright and long: cymbals, open hat
+        else choices = new[] { 42, 44, 46, 54, 70 };                                                   // bright and short: hats, shakers
+        foreach (int k in choices) if (!used.Contains(k)) return k;
+        for (int k = 60; k < 82; k++) if (!used.Contains(k)) return k; // percussion keys
+        return choices[0];
+    }
+}

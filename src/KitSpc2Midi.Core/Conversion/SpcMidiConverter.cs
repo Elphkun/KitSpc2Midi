@@ -1,3 +1,4 @@
+using KitSpc2Midi.Core.Instruments;
 using KitSpc2Midi.Core.Midi;
 using KitSpc2Midi.Core.Spc;
 
@@ -14,8 +15,17 @@ public sealed class ConversionOptions
     /// <summary>Tempo written to the file. Until tempo detection exists (step 3) this only sets the grid notation software shows.</summary>
     public double Bpm { get; init; } = 120;
     public int TicksPerQuarter { get; init; } = 480;
-    /// <summary>General MIDI program for every voice until instrument detection exists (step 2). 0 = Acoustic Grand Piano.</summary>
-    public int Program { get; init; } = 0;
+    /// <summary>Write every tonal voice as this General MIDI program instead of the instrument found for each sample (0 = piano).</summary>
+    public int? ForceProgram { get; init; }
+    /// <summary>Library files that say what samples are. Null = no library, guesses only.</summary>
+    public InstrumentLibrary? Library { get; init; }
+    /// <summary>
+    /// Program for each sample (by SRCN) in place of its General MIDI instrument: for a MIDI that plays
+    /// with the song's own SoundFont (<see cref="SongSoundFont"/>).
+    /// </summary>
+    public IReadOnlyDictionary<int, int>? SamplePrograms { get; init; }
+    /// <summary>Keep drum samples in their voice's track as pitched notes instead of moving them to the drum track.</summary>
+    public bool KeepDrumsInVoices { get; init; }
     /// <summary>Write a text event in a voice's track wherever it changes sample, e.g. "Sample 0A".</summary>
     public bool SampleMarkers { get; init; } = true;
     /// <summary>Voices (by name, e.g. "Voice 2") to leave out of the MIDI file.</summary>
@@ -24,7 +34,8 @@ public sealed class ConversionOptions
 }
 
 /// <summary>A song's notes plus what was learned about its samples along the way.</summary>
-public sealed record SpcSong(SongNotes Notes, List<VoiceNotes> Voices, Dictionary<int, SampleTuning> Tunings, VoiceLog Log);
+public sealed record SpcSong(SongNotes Notes, List<VoiceNotes> Voices, Dictionary<int, SampleTuning> Tunings, VoiceLog Log,
+    Dictionary<int, SampleFeatures> Features, Dictionary<int, SampleInstrument> Instruments);
 
 /// <summary>Converts an SPC's voice log to a Standard MIDI File, one track per voice.</summary>
 public sealed class SpcMidiConverter
@@ -39,24 +50,56 @@ public sealed class SpcMidiConverter
     {
         var extractor = new SpcNoteExtractor(_o.Extraction);
         var tunings = extractor.Tune(log);
+        var features = SampleFeatures.Measure(log, tunings.ToDictionary(kv => kv.Key, kv => kv.Value.BaseKey));
+        var instruments = InstrumentGuesser.Assign(log.Samples, features, _o.Library);
+        // A library transpose (an octave fix) moves the sample's pitch before notes are found.
+        foreach (var (i, inst) in instruments)
+            if (inst.Transpose != 0 && tunings[i].BaseKey is double k)
+                tunings[i] = tunings[i] with { BaseKey = k + inst.Transpose };
         var voices = extractor.Extract(log, tunings);
+
         // The notation code counts time in driver frames; 1 ms ticks keep every timing it sees exact.
         var song = new SongNotes { FrameRate = 1 / VoiceLog.TickSeconds };
+        var drumHits = new List<DrumHit>();
+        var drumKeys = new HashSet<int>();
         foreach (var vn in voices)
         {
             if (vn.Notes.Count == 0) continue;
             if (vn.Noise)
             {
-                var hits = vn.Notes.Select(n => new DrumHit(n.Start, n.End, NoiseKey(n), n.PeakVolume)).ToList();
-                song.Drums.Add(new DrumChannel(VoiceName(vn.Voice), hits, hits.Select(h => h.Key).Distinct().Count()));
+                foreach (var n in vn.Notes) { int key = NoiseKey(n); drumHits.Add(new DrumHit(n.Start, n.End, key, n.PeakVolume)); drumKeys.Add(key); }
+                continue;
             }
-            else
+            var tonal = new List<ExtractedNote>();
+            var tonalSamples = new List<int>();
+            for (int i = 0; i < vn.Notes.Count; i++)
             {
-                song.Tonal.Add(new TonalChannel(VoiceName(vn.Voice), vn.Voice, _o.Program, vn.Notes));
+                var n = vn.Notes[i];
+                var inst = instruments.GetValueOrDefault(vn.NoteSamples[i]);
+                if (inst is { IsDrum: true } && !_o.KeepDrumsInVoices)
+                {
+                    drumHits.Add(new DrumHit(n.Start, n.End, inst.DrumKey, n.PeakVolume));
+                    drumKeys.Add(inst.DrumKey);
+                }
+                else { tonal.Add(n); tonalSamples.Add(vn.NoteSamples[i]); }
             }
+            vn.Notes.Clear(); vn.Notes.AddRange(tonal);
+            vn.NoteSamples.Clear(); vn.NoteSamples.AddRange(tonalSamples);
+            if (tonal.Count == 0) continue;
+            song.Tonal.Add(new TonalChannel(VoiceName(vn.Voice), vn.Voice, MainProgram(vn, instruments), tonal));
         }
-        return new SpcSong(song, voices, tunings, log);
+        if (drumHits.Count > 0)
+            song.Drums.Add(new DrumChannel("Drums", drumHits.OrderBy(h => h.Start).ToList(), drumKeys.Count));
+        return new SpcSong(song, voices, tunings, log, features, instruments);
     }
+
+    /// <summary>The program a voice plays most (by note count).</summary>
+    private int MainProgram(VoiceNotes vn, IReadOnlyDictionary<int, SampleInstrument> instruments) =>
+        vn.NoteSamples.GroupBy(s => ProgramOf(s, instruments)).OrderByDescending(g => g.Count()).First().Key;
+
+    private int ProgramOf(int sample, IReadOnlyDictionary<int, SampleInstrument> instruments) =>
+        _o.SamplePrograms != null ? _o.SamplePrograms.GetValueOrDefault(sample)
+        : _o.ForceProgram ?? (instruments.TryGetValue(sample, out var i) ? i.Program : 0);
 
     // Noise has no pitch; its rate sets how bright it sounds. Short bursts read as hats, longer as snares.
     private static int NoiseKey(ExtractedNote n) => n.End - n.Start < 0.08 ? 42 : 38;
@@ -82,14 +125,14 @@ public sealed class SpcMidiConverter
         {
             if (_o.ExcludeChannels.Contains(c.Name)) continue;
             var voice = song.Voices.First(v => VoiceName(v.Voice) == c.Name);
-            tracks.Add(TonalTrack(c.Name, c.MidiChannel, c.Program, c.Notes, voice.NoteSamples));
+            tracks.Add(TonalTrack(c.Name, c.MidiChannel, c.Notes, voice.NoteSamples, song.Instruments));
             results.Add(new ChannelResult(c.Name, c.Notes.Count));
         }
         foreach (var d in song.Notes.Drums)
         {
             if (_o.ExcludeChannels.Contains(d.Name)) continue;
-            tracks.Add(DrumTrack(d.Name + " (noise)", d.Hits));
-            results.Add(new ChannelResult(d.Name + " (noise)", d.Hits.Count));
+            tracks.Add(DrumTrack(d.Name, d.Hits));
+            results.Add(new ChannelResult($"{d.Name} ({d.DistinctSounds} sounds)", d.Hits.Count));
         }
         return (tracks, results);
     }
@@ -102,9 +145,10 @@ public sealed class SpcMidiConverter
 
     private static int Expression(int volume, int peak) => peak <= 0 ? 0 : (int)Math.Round(127 * Math.Sqrt((double)volume / peak));
 
-    private MidiTrack TonalTrack(string name, int ch, int program, List<ExtractedNote> notes, List<int> noteSamples)
+    private MidiTrack TonalTrack(string name, int ch, List<ExtractedNote> notes, List<int> noteSamples, IReadOnlyDictionary<int, SampleInstrument> instruments)
     {
         var t = new MidiTrack(name);
+        int program = notes.Count > 0 ? ProgramOf(noteSamples[0], instruments) : 0;
         t.Events.Add(MidiEvent.Program(0, ch, program));
         if (_o.PitchBend)
         {
@@ -125,9 +169,14 @@ public sealed class SpcMidiConverter
             var n = notes[i];
             long on = Tick(n.Start), off = Math.Max(Tick(n.End), on + 1);
 
-            if (_o.SampleMarkers && noteSamples[i] != lastSample)
+            if (noteSamples[i] != lastSample)
             {
-                t.Events.Add(MidiEvent.Meta(on, 0x01, System.Text.Encoding.ASCII.GetBytes($"Sample {noteSamples[i]:X2}")));
+                // A voice that changes sample changes instrument: say so, and switch program if it differs.
+                var inst = instruments.GetValueOrDefault(noteSamples[i]);
+                if (_o.SampleMarkers)
+                    t.Events.Add(MidiEvent.Meta(on, 0x01, System.Text.Encoding.ASCII.GetBytes($"Sample {noteSamples[i]:X2}{(inst != null ? ": " + inst.Name : "")}")));
+                int p = ProgramOf(noteSamples[i], instruments);
+                if (p != program) { t.Events.Add(MidiEvent.Program(on, ch, p)); program = p; }
                 lastSample = noteSamples[i];
             }
 
