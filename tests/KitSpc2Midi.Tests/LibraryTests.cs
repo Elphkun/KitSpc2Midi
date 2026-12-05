@@ -1,3 +1,4 @@
+using KitSpc2Midi.Core.Notation;
 using KitSpc2Midi.Core.Conversion;
 using KitSpc2Midi.Core.Spc;
 
@@ -167,5 +168,67 @@ public class LibraryTests
         // every pass; matched by its timing alone the song loops where the tag says (2 passes).
         if (AnalyzeTrack("bcar.rsn", "bcar-02") is not { } a) return;
         AssertLoop(a, 0, 92.7, slack: 0.5);
+    }
+
+    /// <summary>Notes off the eighth-note grid and rests shorter than an eighth, over the pitched parts.</summary>
+    private static (int OffEighth, int TinyRests, int Notes) Rhythm(QSong q)
+    {
+        var g = q.Grid;
+        int e = Math.Max(1, g.UnitsPerQuarter / 2), off = 0, tiny = 0, n = 0;
+        foreach (var p in q.Parts.Where(p => !p.IsDrums))
+        {
+            var ns = p.Notes.OrderBy(x => x.Start).ToList();
+            for (int i = 0; i < ns.Count; i++)
+            {
+                n++;
+                if (((ns[i].Start - g.BarPhase) % e + e) % e != 0) off++;
+                if (i + 1 < ns.Count && ns[i + 1].Start - ns[i].End is > 0 and var gap && gap < e) tiny++;
+            }
+        }
+        return (off, tiny, n);
+    }
+
+    private static SpcAnalysis? AnalyzeTrack(string archive, string track, DetailLevel level, double? timing = -1)
+    {
+        if (SongTests.Find(archive) is not string path) return null;
+        var settings = new ExportSettings();
+        settings.ApplyDetail(level);
+        if (timing != -1)
+        {
+            var o = settings.Sheet;
+            settings.Sheet = new Quantizer.Options { Arpeggios = o.Arpeggios, Trills = o.Trills, TimingTolerance = timing, LooseBelowFit = o.LooseBelowFit };
+        }
+        return SpcSongExporter.Analyze(SpcSources.Pick(SpcSources.Expand(path), track).Load(), settings);
+    }
+
+    [Fact]
+    public void SteadySongsKeepExactTiming()
+    {
+        // Notes that sit on the beat are rounded to the nearest step, as before.
+        foreach (var name in new[] { "smt-17.spc", "dance-05.spc" })
+            foreach (var level in new[] { DetailLevel.Readable, DetailLevel.Balanced })
+            {
+                if (SongTests.Find(name) is not string path) continue;
+                var settings = new ExportSettings();
+                settings.ApplyDetail(level);
+                Assert.Equal(0, SpcSongExporter.Analyze(SpcFile.Load(path), settings).Sheet.Grid.Tolerance);
+            }
+    }
+
+    [Fact]
+    public void LooselyPlayedSongReadsMoreSimply()
+    {
+        // Secret of Evermore, song 2: a steady beat with notes placed loosely around it (a
+        // humanized sequence on 20 ms driver ticks). Balanced finds it loose by itself.
+        if (AnalyzeTrack("soe.rsn", "soe-02", DetailLevel.Readable, 0) is not { } exact) return;
+        var loose = AnalyzeTrack("soe.rsn", "soe-02", DetailLevel.Readable)!;
+        var auto = AnalyzeTrack("soe.rsn", "soe-02", DetailLevel.Balanced)!;
+        Assert.True(auto.Sheet.Grid.Tolerance > 0);
+        var (offExact, tinyExact, nExact) = Rhythm(exact.Sheet);
+        var (offLoose, tinyLoose, nLoose) = Rhythm(loose.Sheet);
+        Assert.True(offLoose * 100 / nLoose < offExact * 100 / nExact - 8, $"off the eighths: {offExact}/{nExact} -> {offLoose}/{nLoose}");
+        Assert.True(tinyLoose < tinyExact || tinyExact == 0, $"tiny rests {tinyExact} -> {tinyLoose}");
+        // No notes are lost by pulling them onto the beat.
+        Assert.True(nLoose >= nExact * 0.95, $"notes {nExact} -> {nLoose}");
     }
 }

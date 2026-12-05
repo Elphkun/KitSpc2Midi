@@ -340,8 +340,45 @@ public sealed class BeatGrid
     /// <summary>Length of the grid step at a unit index, in seconds.</summary>
     public double StepSecondsAt(double unit) => UnitSecondsAt(unit) * StepAt(unit);
 
-    /// <summary>Snap a position in units to the grid: triplet steps in triplet beats, straight steps elsewhere.</summary>
+    // ---- Timing tolerance ----
+    // Some songs keep a steady beat but place their notes loosely around it (humanized
+    // sequences: Doom, Secret of Evermore). Rounding each note to the nearest step then writes
+    // odd syncopations and tiny rests. With a tolerance, a note near a beat or a half beat goes
+    // there even if a finer step is nearer, and a short gap before the next note is filled.
+
+    /// <summary>
+    /// How far past half a step (in steps) a note may sit from a beat or half beat and still be
+    /// written on it. 0 rounds every note to the nearest step.
+    /// </summary>
+    public double Tolerance { get; init; }
+    /// <summary>The largest tolerance: a note a whole step off the half beat stays where it is.</summary>
+    public const double MaxTolerance = 0.45;
+    /// <summary>A unit a beat falls on, for the loose snap (the bars aren't placed yet when notes are snapped).</summary>
+    public int BeatPhase { get; init; }
+    /// <param name="beatPhase">A unit a beat falls on (ignored with triplets, whose beats are fixed).</param>
+    public BeatGrid WithTolerance(double tolerance, int beatPhase) =>
+        With(tolerance: Math.Clamp(tolerance, 0, MaxTolerance), beatPhase: beatPhase);
+    private int LooseAnchor => HasTriplets ? BeatAnchor : BeatPhase;
+
+    /// <summary>Snap a position in units to the grid (with the timing tolerance, if any).</summary>
     public int Snap(double u)
+    {
+        int s = SnapStrict(u);
+        if (Tolerance <= 0) return s;
+        int step = StepAt(u);
+        bool triplet = HasTriplets && IsTripletBeat(BeatIndex(u));
+        int beat = UnitsPerQuarter;
+        foreach (int span in triplet ? new[] { beat } : new[] { beat, beat / 2 })
+        {
+            if (span <= step || span % step != 0) continue;
+            int c = LooseAnchor + (int)Math.Round((u - LooseAnchor) / span) * span;
+            if (Math.Abs(u - c) <= (0.5 + Tolerance) * step) return c;
+        }
+        return s;
+    }
+
+    /// <summary>Snap a position in units to the nearest step: triplet steps in triplet beats, straight steps elsewhere.</summary>
+    public int SnapStrict(double u)
     {
         if (StraightStep == 1 && !HasTriplets) return (int)Math.Round(u);
         int beat = BeatIndex(u);
@@ -351,12 +388,14 @@ public sealed class BeatGrid
     }
 
     public int Quantize(double seconds) => Snap(ToUnits(seconds));
+    /// <summary>The nearest step, whatever the timing tolerance.</summary>
+    public int QuantizeStrict(double seconds) => SnapStrict(ToUnits(seconds));
 
     /// <summary>Whether an onset sits well on the grid (within a quarter of the local step).</summary>
     public bool IsOnGrid(double seconds)
     {
         double u = ToUnits(seconds);
-        return Math.Abs(u - Snap(u)) <= 0.25 * StepAt(u);
+        return Math.Abs(u - SnapStrict(u)) <= 0.25 * StepAt(u);
     }
 
     /// <summary>A copy listing other steps worth trying.</summary>
@@ -365,14 +404,14 @@ public sealed class BeatGrid
     /// <summary>A copy with other settings (all the rest kept).</summary>
     private BeatGrid With(int? unitsPerQuarter = null, int? beatsPerBar = null, int? beatType = null, int? barPhase = null,
         double? fit = null, IReadOnlyList<TempoSection>? sections = null, IReadOnlyList<(double Frames, double Fit)>? alternatives = null,
-        int? swingSpan = null, double? swingRatio = null, double? swingAnchor = null) => new()
+        int? swingSpan = null, double? swingRatio = null, double? swingAnchor = null, double? tolerance = null, int? beatPhase = null) => new()
     {
         UnitSeconds = UnitSeconds, OriginSeconds = OriginSeconds, UnitsPerQuarter = unitsPerQuarter ?? UnitsPerQuarter,
         BeatsPerBar = beatsPerBar ?? BeatsPerBar, BeatType = beatType ?? BeatType, BarPhase = barPhase ?? BarPhase,
         Fit = fit ?? Fit, FrameRate = FrameRate, Alternatives = alternatives ?? Alternatives, Sections = sections ?? Sections,
         StraightStep = StraightStep, TripletStep = TripletStep, BeatAnchor = BeatAnchor, TripletBeats = TripletBeats,
         SwingSpan = swingSpan ?? SwingSpan, SwingRatio = swingRatio ?? SwingRatio, SwingAnchor = swingAnchor ?? SwingAnchor,
-        Slips = Slips,
+        Slips = Slips, Tolerance = tolerance ?? Tolerance, BeatPhase = beatPhase ?? BeatPhase,
     };
 
     /// <summary>
