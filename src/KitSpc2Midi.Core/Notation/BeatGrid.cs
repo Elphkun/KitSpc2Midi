@@ -615,6 +615,8 @@ public sealed class BeatGrid
 
     /// <summary>Window length and hop for finding the local step, in seconds.</summary>
     private const double MapWindow = 8, MapHop = 4;
+    /// <summary>Jumps between note values of one tempo: double and half time, triplets, dotted values.</summary>
+    private static readonly double[] SameTempo = { 2, 0.5, 1.5, 2.0 / 3, 3, 1.0 / 3, 4.0 / 3, 0.75 };
 
     /// <summary>
     /// Sections of steady tempo, or null if the tempo doesn't change. The step is found in
@@ -659,6 +661,21 @@ public sealed class BeatGrid
             else groups.Add(new() { w });
         }
         groups = groups.Where((g, i) => g.Count >= 2 || i == 0 || i == groups.Count - 1).ToList();
+        // A stretch can pick out another note value of the same tempo: triplets for a while, or
+        // half notes where it is sparse (Donkey Kong Country's "Forest Interlude" goes between
+        // 121 and 80.5 ms steps, and then speeds up 6 %). Such a jump would throw the whole map
+        // out (see Simple below), so write the stretch in the note value of the one before and
+        // keep the real changes.
+        for (int i = 1; i < groups.Count; i++)
+        {
+            double r = groups[i].Average(x => x.step) / groups[i - 1].Average(x => x.step);
+            foreach (double x in SameTempo)
+                if (Math.Abs(Math.Log(r * x)) < 0.03)
+                {
+                    groups[i] = groups[i].Select(w => (w.from, w.to, w.step * x)).ToList();
+                    break;
+                }
+        }
         for (int i = groups.Count - 1; i > 0; i--)
             if (Math.Abs(groups[i][0].step / groups[i - 1][0].step - 1) <= 0.015) { groups[i - 1].AddRange(groups[i]); groups.RemoveAt(i); }
         if (groups.Count < 2) return null;
@@ -717,7 +734,7 @@ public sealed class BeatGrid
         if (result.Count < 2) return null;
         // A jump by 2, 3/2, 4/3 or 3 (either way) is the same tempo in other note values:
         // half time, triplets, double time. Those are written as notes, not tempo changes.
-        static bool Simple(double r) => new[] { 2.0, 1.5, 4.0 / 3, 3.0 }.Any(x => Math.Abs(r / x - 1) < 0.03 || Math.Abs(r * x - 1) < 0.03);
+        static bool Simple(double r) => SameTempo.Any(x => Math.Abs(r * x - 1) < 0.03);
         for (int i = 1; i < result.Count; i++)
             if (Simple(result[i].UnitSeconds / result[i - 1].UnitSeconds)) return null;
         return result;
