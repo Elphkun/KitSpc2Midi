@@ -18,6 +18,12 @@ public sealed class ExtractionOptions
     /// a sample that sits 40 cents flat could have every note rounded to the key below.
     /// </summary>
     public bool SnapTuning { get; init; } = true;
+    /// <summary>
+    /// Take a sample's pitch from the part its notes actually play. A sample whose pitch drifts
+    /// (Traverse's "A Snowy Mountain": a bass that starts near C4 and settles on A3 only in its
+    /// loop) is heard at the pitch of its start when the notes are too short to reach the loop.
+    /// </summary>
+    public bool PlayedPitch { get; init; } = true;
     /// <summary>A pitch change this soon after a key-on (ticks of 1 ms) is the driver finishing the key-on, not a new note.</summary>
     public int SettleTicks { get; init; } = 8;
     /// <summary>
@@ -65,9 +71,20 @@ public sealed class SpcNoteExtractor
     public Dictionary<int, SampleTuning> Tune(VoiceLog log)
     {
         var tunings = new Dictionary<int, SampleTuning>();
+        // Each sample's own pitch first: from its loop, or from the part its notes play when that
+        // sounds different and fits the rest of the band better.
+        var keys = log.Samples.All.ToDictionary(s => s.Index, s => s.BaseKey);
+        if (_o.PlayedPitch)
+        {
+            var reference = log.Samples.All.Where(s => s.BaseKey != null && s.Clarity >= 0.7).ToDictionary(s => s.Index, s => s.BaseKey!.Value);
+            foreach (var s in log.Samples.All)
+                if (s.BaseKey is double loopKey && PlayedKey(log, s, loopKey) is double played
+                    && FitsBetter(log, s.Index, played, loopKey, reference))
+                    keys[s.Index] = played;
+        }
         foreach (var s in log.Samples.All)
         {
-            if (s.BaseKey is not double key) { tunings[s.Index] = new SampleTuning(s.Index, null, 0); continue; }
+            if (keys[s.Index] is not double key) { tunings[s.Index] = new SampleTuning(s.Index, null, 0); continue; }
             double correction = 0;
             if (_o.SnapTuning)
             {
@@ -86,6 +103,85 @@ public sealed class SpcNoteExtractor
             tunings[s.Index] = new SampleTuning(s.Index, key + correction, correction);
         }
         return tunings;
+    }
+
+    /// <summary>
+    /// Whether a sample's notes, read with <paramref name="candidate"/> as its pitch, match what the
+    /// other voices are sounding at the time more often than with <paramref name="current"/>.
+    /// A misread pitch puts a part a semitone off the band: in tsp-63, none of the bass's notes
+    /// read from its loop sound anywhere else at the time; read from its start, a third of them do.
+    /// </summary>
+    public static bool FitsBetter(VoiceLog log, int sample, double candidate, double current, IReadOnlyDictionary<int, double> reference)
+    {
+        // Every key-on with the note it plays and how long it lasts (to the voice's next key-on or key-off).
+        var notes = new List<(int voice, int start, int end, int sample, double semis)>();
+        for (int v = 0; v < 8; v++)
+        {
+            var ons = log.KeyOns[v];
+            var offs = log.KeyOffs[v];
+            int o = 0;
+            for (int i = 0; i < ons.Count; i++)
+            {
+                int end = i + 1 < ons.Count ? ons[i + 1].Tick : int.MaxValue;
+                while (o < offs.Count && offs[o] <= ons[i].Tick) o++;
+                if (o < offs.Count && offs[o] < end) end = offs[o];
+                notes.Add((v, ons[i].Tick, end, ons[i].Sample, Semitones(ons[i].Pitch)));
+            }
+        }
+        int withCandidate = 0, withCurrent = 0;
+        foreach (var n in notes.Where(n => n.sample == sample))
+        {
+            var around = new HashSet<int>();
+            foreach (var m in notes)
+                if (m.voice != n.voice && m.sample != sample && m.start <= n.start + 10 && m.end > n.start + 20
+                    && reference.TryGetValue(m.sample, out double k))
+                    around.Add(Mod12((int)Math.Round(k + m.semis)));
+            if (around.Count == 0) continue;
+            if (around.Contains(Mod12((int)Math.Round(candidate + n.semis)))) withCandidate++;
+            if (around.Contains(Mod12((int)Math.Round(current + n.semis)))) withCurrent++;
+        }
+        return withCandidate >= 3 && withCandidate > withCurrent * 1.5;
+    }
+
+    private static int Mod12(int k) => ((k % 12) + 12) % 12;
+
+    /// <summary>Played pitch that differs from the loop's by at least this much (semitones) replaces it.</summary>
+    public const double PlayedPitchMin = 0.3;
+
+    /// <summary>
+    /// The sample's pitch over the part of it the song's notes usually play, when they stop short
+    /// of where the steady pitch was measured (the loop, or past the attack of a one-shot) and
+    /// it sounds clearly different there. Null to keep the measured pitch.
+    /// </summary>
+    public static double? PlayedKey(VoiceLog log, BrrSample s, double key)
+    {
+        // How far into the sample each note gets: its length at the rate the DSP reads it.
+        var reach = new List<double>();
+        for (int v = 0; v < 8; v++)
+        {
+            var ons = log.KeyOns[v];
+            var offs = log.KeyOffs[v];
+            int o = 0;
+            for (int i = 0; i < ons.Count; i++)
+            {
+                if (ons[i].Sample != s.Index || ons[i].Pitch <= 0) continue;
+                int end = i + 1 < ons.Count ? ons[i + 1].Tick : ons[i].Tick + 2000;
+                while (o < offs.Count && offs[o] <= ons[i].Tick) o++;
+                if (o < offs.Count && offs[o] < end) end = offs[o];
+                double seconds = Math.Min(2.0, (end - ons[i].Tick) * VoiceLog.TickSeconds);
+                reach.Add(seconds * 32000 * ons[i].Pitch / 4096.0);
+            }
+        }
+        if (reach.Count == 0) return null;
+        reach.Sort();
+        double usual = reach[reach.Count / 2];
+        // Where the steady pitch was measured from (see PitchDetector): the loop, or the body of a one-shot.
+        int measuredFrom = s.Loops ? s.LoopStart : Math.Min(s.Pcm.Length / 10, 512);
+        if (usual >= measuredFrom * 0.9) return null;
+        // The ear hears the body of the note, not the first instant.
+        int from = (int)(usual * 0.2), to = (int)usual;
+        if (PitchDetector.DetectStretch(s, from, to, key) is not double played) return null;
+        return Math.Abs(played - key) >= PlayedPitchMin ? played : null;
     }
 
     public List<VoiceNotes> Extract(VoiceLog log, IReadOnlyDictionary<int, SampleTuning> tunings)

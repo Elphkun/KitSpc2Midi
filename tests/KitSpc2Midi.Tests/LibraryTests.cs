@@ -368,4 +368,20 @@ public class LibraryTests
         }
         finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
     }
+
+    [Fact]
+    public void SnowyMountainBassIsInTune()
+    {
+        // Traverse, "A Snowy Mountain": the bass sample glides down from about C4 and only settles
+        // on A3 in its loop, which its short notes never reach. Read from the loop, every note came
+        // out a semitone flat (C#3 D#3 F3, none of them sounding anywhere else in the band); read
+        // from the part the notes play, they are D3 E3 F#3.
+        if (AnalyzeTrack("tsp.rsn", "tsp-63") is not { } a) return;
+        Assert.Equal(58, a.Song.Tunings[0x0D].BaseKey!.Value, 0.25);
+        var v6 = a.Song.Voices.First(v => v.Voice == 5);
+        var keys = v6.Notes.Where((n, i) => v6.NoteSamples[i] == 0x0D).Select(n => n.Key).Distinct().OrderBy(k => k).ToList();
+        Assert.Equal(new[] { 50, 52, 54 }, keys.Take(3));
+        // The other bass, whose notes do reach its loop, keeps the pitch it had.
+        Assert.Equal(33, a.Song.Tunings[0x0C].BaseKey!.Value, 0.25);
+    }
 }
