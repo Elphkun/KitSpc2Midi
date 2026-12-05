@@ -22,15 +22,29 @@ Step 1 of 4 (raw extraction) is in place:
   slides as pitch bend, envelopes as CC11, a text event wherever a voice changes sample.
   Noise voices go to the drum channel.
 
-Every voice is still written as piano. Instruments, drums and the SoundFont come in step 2,
-and the readable score (tempo, quantizing, MusicXML) in step 3. The notation code from
+Step 2 (instruments) adds:
+
+- **instrument guesses**: each sample is measured (tone color from its harmonics, how fast it
+  starts, whether it holds or dies away, vibrato, how noisy it is) and given a General MIDI
+  instrument family: organ, strings, bass, flute, brass, plucked and so on. A voice that switches
+  samples mid-song gets a program change there.
+- **drums**: samples with no steady pitch go to one drum track on channel 10, each on its own key
+  (kick, snare, hats, cymbals, toms), as do noise voices.
+- **library files** ([library/README.md](library/README.md)): JSON files that name samples by
+  fingerprint and say what they are, overriding the guesses. `spc2midi library` writes a starter file.
+- **SoundFont export**: `--soundfont` writes the song's own samples as `<name>.sf2`, tuned and
+  looped, with a drum kit, and `<name> (snes).mid` that plays with it.
+
+The readable score (tempo, quantizing, MusicXML) comes in step 3. The notation code from
 KitsuNeSF2Midi (`Notation/`, `Midi/`) is already carried over for that.
 
 ## Command line
 
 ```
 spc2midi convert <file.spc|folder> [--seconds S] [--out file.mid|folder] [--no-bend] [--no-expression] [--no-snap]
-spc2midi info    <file.spc>                     tags, and each sample's detected pitch
+                 [--piano] [--keep-drums] [--library file.json|folder]... [--soundfont]
+spc2midi info    <file.spc>                     tags, and each sample: pitch, instrument, measurements, fingerprint
+spc2midi library <file.spc|folder> [--out file.json]   starter library file with the guesses filled in
 spc2midi notes   <file.spc> [--seconds S] [--voice N]
 spc2midi wav     <file.spc> [--seconds S] [--out file.wav]
 ```
@@ -48,8 +62,10 @@ dotnet test
 dotnet run --project src/KitSpc2Midi.Cli -- convert "path/to/song.spc"
 ```
 
-Tests that use real songs look for them in `test-files/` (not committed). Put
-`smt-17.spc` (Shin Megami Tensei, "Jakyou") there to run them.
+Tests that use real songs look for them in `test-files/` (not committed), in the folder named
+by the `KITSPC2MIDI_SONGS` environment variable, or in an `SPCs` folder in your home folder
+(subfolders included). They use `smt-17.spc` (Shin Megami Tensei, "Jakyou") and `dance-05.spc`
+(Tuff E Nuff, "Syoh"), and skip any that aren't found.
 
 ## Credits
 
