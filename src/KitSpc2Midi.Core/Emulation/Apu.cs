@@ -64,8 +64,11 @@ internal sealed class Apu : ISpcBus
         Array.Copy(ram, Ram, 0x10000);
         int control = ram[0xf1];
         romReadable = (control & 0x80) != 0;
-        // The ROM area holds the IPL ROM's shadow RAM; when the ROM is mapped in, RAM keeps what the file saved there.
-        if (iplRam.Length == 64) Array.Copy(iplRam, 0, Ram, 0xffc0, 64);
+        // The file's "extra RAM" is what lies under the IPL ROM while the ROM is mapped in: only
+        // then does it replace the RAM image at $FFC0. With the ROM unmapped, the RAM image there
+        // is the real RAM, and drivers keep code or TCALL vectors in it (Clay Fighter and
+        // WeaponLord stopped dead when it was overwritten with the extra RAM's zeros).
+        if (romReadable && iplRam.Length == 64) Array.Copy(iplRam, 0, Ram, 0xffc0, 64);
         for (int i = 0; i < 3; i++)
         {
             timer[i].enabled = (control & (1 << i)) != 0;
