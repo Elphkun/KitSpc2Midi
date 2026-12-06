@@ -12,6 +12,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>spc2midi</AssemblyName>
+    <ApplicationIcon>..\..\assets\KitSPC2MIDI.ico</ApplicationIcon>
     <AssemblyTitle>KitSPC2MIDI command line</AssemblyTitle>
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

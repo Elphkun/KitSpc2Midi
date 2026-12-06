@@ -10,6 +10,7 @@
     <RootNamespace>KitSpc2Midi.Gui</RootNamespace>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\assets\KitSPC2MIDI.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -21,6 +22,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\KitSpc2Midi.Core\KitSpc2Midi.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Window icon, loaded with avares://KitSPC2MIDI/Assets/KitSPC2MIDI.ico -->
+    <AvaloniaResource Include="..\..\assets\KitSPC2MIDI.ico" Link="Assets\KitSPC2MIDI.ico" />
   </ItemGroup>
 
   <ItemGroup>
