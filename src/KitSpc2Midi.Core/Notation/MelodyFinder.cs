@@ -35,11 +35,12 @@ public static class MelodyFinder
         double busiest = stats.Values.Max(s => Math.Min(s.Rate, BusyRate));
 
         var result = new List<Candidate>();
+        var raw = new Dictionary<QPart, double>();
         foreach (var (p, s) in stats)
         {
             // Register: among this song's parts, and absolutely (a tune is rarely under the bass clef's top).
             double relative = highest > lowest ? (double)(s.Median - lowest) / (highest - lowest) : 1;
-            double pitch = (0.6 + 0.4 * relative) * (s.Median < 52 ? 0.3 : s.Median < 57 ? 0.7 : 1);
+            double pitch = (0.6 + 0.4 * relative) * Low(s.Median);
             // Contour: a tune moves mostly by steps and small skips; an arpeggio leaps, an ostinato repeats.
             double contour = Math.Clamp(0.25 + s.Steps + 0.6 * s.Skips - 0.6 * s.Repeats - 0.5 * Math.Max(0, s.Leaps - 0.25), 0.05, 1.2);
             double variety = Math.Min(1, s.Pitches / 9.0);
@@ -59,13 +60,33 @@ public static class MelodyFinder
             var (under, share) = Shadowing(p, s, stats);
             double harmony = share > HarmonyShare ? 1 - (share - HarmonyShare) / (1 - HarmonyShare) * 0.8 : 1;
             double score = pitch * contour * variety * presence * single * pace * activity * loud * harmony;
+            raw[p] = score / Low(s.Median);
             string why = $"key {s.Median}, steps {s.Steps:P0} skips {s.Skips:P0} repeats {s.Repeats:P0} leaps {s.Leaps:P0}, "
                 + $"{s.Pitches} pitches, plays {s.Coverage:P0}, chords {s.Chords:P0}, {s.Rate:F1}/quarter, level {s.Level}"
                 + (under != null ? $", {share:P0} in step under {under.Name}" : "");
             result.Add(new Candidate(p, score, why));
         }
+        // A tune can lie low: when the line that sings best is under the treble and nothing
+        // above it comes close (The Farm's deep strings, under a flute that plays a phrase now
+        // and then), it is the tune, low as it is. Not the bass itself: a bass instrument, or the
+        // lowest part, is the song's bass line however well it moves.
+        var best = result.MaxBy(c => raw[c.Part])!;
+        int bestKey = stats[best.Part].Median;
+        bool bassLine = best.Part.Program is >= 32 and <= 39 || stats.Values.All(t => t.Median >= bestKey);
+        if (Low(bestKey) < 1 && !bassLine && raw[best.Part] >= MinScore
+            && result.Where(c => stats[c.Part].Median > bestKey).All(c => raw[c.Part] * LowTuneMargin <= raw[best.Part]))
+        {
+            result.Remove(best);
+            result.Add(best with { Score = raw[best.Part], Why = best.Why + ", the tune though low" });
+        }
         return result.OrderByDescending(c => c.Score).ToList();
     }
+
+    /// <summary>Under the treble a line is rarely the tune: it counts for less (a bass, a cello line).</summary>
+    private static double Low(int median) => median < 52 ? 0.3 : median < 57 ? 0.7 : 1;
+
+    /// <summary>How much better than every higher part a low line must sing to be the tune.</summary>
+    private const double LowTuneMargin = 1.5;
 
     /// <summary>The melody part, or null when no part clearly sings (a drum loop, a pad wash).</summary>
     public static QPart? Find(QSong q)
