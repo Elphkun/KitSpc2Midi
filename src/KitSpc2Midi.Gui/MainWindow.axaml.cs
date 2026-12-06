@@ -13,6 +13,7 @@ namespace KitSpc2Midi.Gui;
 public partial class MainWindow : Window
 {
     public MainViewModel ViewModel { get; } = new();
+    private readonly LayoutSettings _layout = LayoutSettings.Load();
 
     public MainWindow()
     {
@@ -29,6 +30,20 @@ public partial class MainWindow : Window
         StepBox.AddHandler(PointerPressedEvent, (_, e) => SetStepIncrement(e.KeyModifiers), RoutingStrategies.Tunnel, true);
         StepBox.AddHandler(PointerWheelChangedEvent, (_, e) => SetStepIncrement(e.KeyModifiers), RoutingStrategies.Tunnel, true);
         StepBox.AddHandler(KeyDownEvent, (_, e) => SetStepIncrement(e.KeyModifiers), RoutingStrategies.Tunnel, true);
+        // The splitter between the lists and the preview remembers where it was left.
+        CenterGrid.RowDefinitions[0].Height = new GridLength(_layout.ListsHeight);
+        // A smaller window never squeezes the preview below its minimum: the lists give way.
+        CenterGrid.SizeChanged += (_, _) =>
+        {
+            var lists = CenterGrid.RowDefinitions[0];
+            double room = CenterGrid.Bounds.Height - CenterGrid.RowDefinitions[2].MinHeight - 12;
+            if (room >= lists.MinHeight && lists.ActualHeight > room) lists.Height = new GridLength(room);
+        };
+        Closing += (_, _) =>
+        {
+            _layout.ListsHeight = CenterGrid.RowDefinitions[0].ActualHeight;
+            _layout.Save();
+        };
         AddHandler(DragDrop.DropEvent, OnDrop);
         AddHandler(DragDrop.DragOverEvent, (_, e) => e.DragEffects = e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None);
     }
