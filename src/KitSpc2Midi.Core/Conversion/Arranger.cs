@@ -9,6 +9,12 @@ public sealed class ArrangeOptions
     public bool DropDoubles { get; set; } = true;
     /// <summary>Leave out a voice that repeats another a fixed moment later (a delay or echo effect).</summary>
     public bool DropEchoes { get; set; } = true;
+    /// <summary>
+    /// Give an instrument its own part when a voice plays it on the other side of middle C from
+    /// the voice's main instrument (a voice that plays the bass line in one section and the
+    /// clarinet in another), so a high part doesn't fill with ledger lines below the bass clef.
+    /// </summary>
+    public bool SplitInstruments { get; set; } = true;
     /// <summary>Put voices playing the same instrument in the same rhythm into one part, as chords.</summary>
     public bool MergeChords { get; set; } = true;
     /// <summary>Name parts after their instrument ("Church Organ") instead of the voice ("Voice 3").</summary>
@@ -19,7 +25,7 @@ public sealed class ArrangeOptions
     public static ArrangeOptions Readable => new();
     public static ArrangeOptions Balanced => new();
     /// <summary>Every voice its own part, nothing left out.</summary>
-    public static ArrangeOptions Detailed => new() { DropDoubles = false, DropEchoes = false, MergeChords = false, NameByInstrument = false, HoldThroughEcho = false };
+    public static ArrangeOptions Detailed => new() { SplitInstruments = false, DropDoubles = false, DropEchoes = false, MergeChords = false, NameByInstrument = false, HoldThroughEcho = false };
 }
 
 /// <summary>What the arranger did, for the summary.</summary>
@@ -76,6 +82,9 @@ public static class Arranger
             }
             voices = voices.Where(kept.Contains).ToList();
         }
+        // After the doubles and echoes are out: which voices sound is the sound's business, how
+        // the score lays them out the score's.
+        if (o.SplitInstruments) voices = SplitInstruments(song, voices, report);
 
         var parts = new List<TonalChannel>();
         if (o.MergeChords)
@@ -123,6 +132,56 @@ public static class Arranger
         result.Tonal.AddRange(named);
         result.Drums.AddRange(notes.Drums);
         return (result, report);
+    }
+
+    /// <summary>Notes an instrument needs in a voice before it gets a part of its own.</summary>
+    private const int SplitMinNotes = 16;
+    /// <summary>How far (semitones, median to median) from the voice's main instrument it must play.</summary>
+    private const int SplitDistance = 12;
+    /// <summary>
+    /// And on the other side of middle C: one of the two under C3 (the bass staff's), the other
+    /// from C4 up (the treble's). Instruments that share a staff stay in one part.
+    /// </summary>
+    private const int BassBelow = 48, TrebleFrom = 60;
+
+    /// <summary>
+    /// Each voice, with any instrument it plays far from its main one taken out into a part of
+    /// its own, on a free MIDI channel (DK Island Swing's voice 4 plays the bass line, then the
+    /// jungle's clarinet two octaves higher).
+    /// </summary>
+    private static List<TonalChannel> SplitInstruments(SpcSong song, List<TonalChannel> voices, ArrangeReport report)
+    {
+        var sampleOf = new Dictionary<ExtractedNote, int>(ReferenceEqualityComparer.Instance);
+        foreach (var vn in song.Voices)
+            for (int i = 0; i < vn.Notes.Count && i < vn.NoteSamples.Count; i++) sampleOf[vn.Notes[i]] = vn.NoteSamples[i];
+        int ProgramOf(ExtractedNote n) =>
+            sampleOf.TryGetValue(n, out int s) && song.Instruments.TryGetValue(s, out var inst) && !inst.IsDrum ? inst.Program : -1;
+        var free = new Queue<int>(Enumerable.Range(0, 16).Where(c => c != 9 && voices.All(v => v.MidiChannel != c)));
+        var result = new List<TonalChannel>();
+        foreach (var v in voices)
+        {
+            var groups = v.Notes.GroupBy(ProgramOf).Where(g => g.Key >= 0).OrderByDescending(g => g.Count()).ToList();
+            if (groups.Count < 2) { result.Add(v); continue; }
+            int main = Median(groups[0]);
+            bool Apart(int m) => Math.Abs(m - main) >= SplitDistance
+                && (m < BassBelow && main >= TrebleFrom || main < BassBelow && m >= TrebleFrom);
+            var apart = groups.Skip(1).Where(g => g.Count() >= SplitMinNotes && Apart(Median(g))).ToList();
+            if (apart.Count == 0 || free.Count < apart.Count) { result.Add(v); continue; }
+            var moved = apart.SelectMany(g => g).ToHashSet(ReferenceEqualityComparer.Instance);
+            result.Add(v with { Notes = v.Notes.Where(n => !moved.Contains(n)).ToList(), Program = groups[0].Key });
+            foreach (var g in apart)
+            {
+                result.Add(new TonalChannel($"{v.Name} {GeneralMidi.ProgramName(g.Key)}", free.Dequeue(), g.Key, g.ToList()) { Voice = v.Voice });
+                report.Merged.Add($"{v.Name}'s {GeneralMidi.ProgramName(g.Key)} as a part of its own");
+            }
+        }
+        return result;
+
+        static int Median(IEnumerable<ExtractedNote> ns)
+        {
+            var keys = ns.Select(n => n.Key).OrderBy(k => k).ToList();
+            return keys[keys.Count / 2];
+        }
     }
 
     /// <summary>An organ part that lies below every other part with its program (median key under C3).</summary>

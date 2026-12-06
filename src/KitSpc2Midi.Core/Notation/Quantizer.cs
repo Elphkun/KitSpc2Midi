@@ -43,6 +43,8 @@ public sealed class QPart
     public bool IsMelody { get; set; }
     public bool IsDrums { get; init; }
     public int MidiChannel { get; init; }
+    /// <summary>The sound chip voice that plays it (-1: none, or the same as its MIDI channel).</summary>
+    public int Voice { get; init; } = -1;
     public int Program { get; set; }
     /// <summary>Staff layout; Auto picks from the range when the score is written.</summary>
     public StaffMode Staff { get; set; } = StaffMode.Auto;
@@ -200,7 +202,7 @@ public static class Quantizer
             foreach (var ch in tonal)
             {
                 if (ch.Notes.Count == 0) continue; // e.g. Akumajou Densetsu never uses the triangle
-                var part = new QPart { Name = ch.Name, MidiChannel = ch.MidiChannel, Program = ch.Program };
+                var part = new QPart { Name = ch.Name, MidiChannel = ch.MidiChannel, Voice = ch.Voice, Program = ch.Program };
                 part.Notes.AddRange(QuantizeTonal(ch.Notes, g, options.Arpeggios, trills, ref off));
                 list.Add(part);
             }
@@ -246,8 +248,12 @@ public static class Quantizer
         // Sense the meter from how the music repeats, then place bar lines for it.
         MeterFinder.Result? meter = null;
         int? barPhase = options.BarPhase * grid.StraightStep;   // given in grid steps
+        // A voice the arranger split weighs as the voice it is (see CollectOnsets).
+        var bassVoice = parts.Where(p => !p.IsDrums && p.Voice >= 0).GroupBy(p => p.Voice)
+            .ToDictionary(g => g.Key, g => IsBassNotes(g.SelectMany(p => p.Notes)));
+        bool Bass(QPart p) => !p.IsDrums && p.Voice >= 0 ? bassVoice[p.Voice] : IsBassPart(p);
         var weights = parts.SelectMany(p => p.Notes.Select(n =>
-            (n.Start, Math.Min(n.Length, grid.UnitsPerQuarter * 2) * (0.5 + n.Volume / 15.0) * (IsBassPart(p) ? 1.5 : 1)))).ToList();
+            (n.Start, Math.Min(n.Length, grid.UnitsPerQuarter * 2) * (0.5 + n.Volume / 15.0) * (Bass(p) ? 1.5 : 1)))).ToList();
         if (options.BeatsPerBar == null)
         {
             meter = MeterFinder.Find(parts, grid.UnitsPerQuarter);
@@ -325,15 +331,24 @@ public static class Quantizer
     public static bool IsBass(IReadOnlyList<ExtractedNote> notes) =>
         notes.Count > 0 && notes.Count(n => n.Key < 48) * 2 > notes.Count;
 
-    private static bool IsBassPart(QPart p) =>
-        !p.IsDrums && p.Notes.Count > 0 && p.Notes.Count(n => n.Keys.Count > 0 && n.Keys[0] < 48) * 2 > p.Notes.Count;
+    private static bool IsBassPart(QPart p) => !p.IsDrums && IsBassNotes(p.Notes);
+
+    private static bool IsBassNotes(IEnumerable<QNote> notes)
+    {
+        int count = 0, low = 0;
+        foreach (var n in notes) { count++; if (n.Keys.Count > 0 && n.Keys[0] < 48) low++; }
+        return count > 0 && low * 2 > count;
+    }
 
     public static List<Onset> CollectOnsets(List<TonalChannel> tonalChannels, List<DrumChannel> drums)
     {
         var list = new List<Onset>();
+        // Whether a voice plays the bass is the voice's, not the score part's: a voice the
+        // arranger split in two (its bass line, its tune) weighs as it sounds.
+        var bassVoice = tonalChannels.GroupBy(c => c.Voice).ToDictionary(g => g.Key, g => IsBass(g.SelectMany(c => c.Notes).ToList()));
         foreach (var ch in tonalChannels)
         {
-            bool bass = IsBass(ch.Notes);
+            bool bass = bassVoice[ch.Voice];
             foreach (var n in ch.Notes)
             {
                 double dur = n.End - n.Start;

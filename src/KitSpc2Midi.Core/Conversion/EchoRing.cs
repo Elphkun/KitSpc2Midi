@@ -28,7 +28,7 @@ public static class EchoRing
     public static int Apply(QSong q, EchoTimeline echo)
     {
         int lengthened = 0;
-        foreach (var p in q.Parts.Where(p => !p.IsDrums && p.MidiChannel is >= 0 and < 8))
+        foreach (var p in q.Parts.Where(p => !p.IsDrums && (p.Voice >= 0 ? p.Voice : p.MidiChannel) is >= 0 and < 8))
         {
             var notes = p.Notes.OrderBy(n => n.Start).ToList();
             for (int i = 0; i < notes.Count; i++)
@@ -40,7 +40,7 @@ public static class EchoRing
                     if (stop is int s && n.Start < s) limit = Math.Min(limit, s);
                 if (limit == int.MaxValue || limit <= n.End) continue;
                 double endSeconds = q.SecondsAt(n.End);
-                double ring = echo.RingSeconds(p.MidiChannel, (int)(endSeconds / VoiceLog.TickSeconds));
+                double ring = echo.RingSeconds(p.Voice >= 0 ? p.Voice : p.MidiChannel, (int)(endSeconds / VoiceLog.TickSeconds));
                 if (ring < MinRing) continue;
                 double rest = q.SecondsAt(limit) - endSeconds - ring;
                 int end = rest <= Math.Min(FillGap, ring) ? limit : Math.Min(limit, q.UnitAt(endSeconds + ring));

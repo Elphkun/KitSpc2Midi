@@ -13,6 +13,19 @@ public sealed record SampleInstrument
     public bool IsDrum { get; init; }
     /// <summary>General MIDI drum key (drum samples).</summary>
     public int DrumKey { get; init; }
+    /// <summary>
+    /// For a tuned drum played at several pitches (congas, toms): the drum key for each key the
+    /// song plays it at, so its high and low hits land on high and low drums.
+    /// </summary>
+    public IReadOnlyDictionary<int, int>? DrumKeysByPitch { get; init; }
+
+    /// <summary>The drum key a note at <paramref name="key"/> is written on.</summary>
+    public int DrumKeyFor(int key)
+    {
+        if (DrumKeysByPitch is not { Count: > 0 } map) return DrumKey;
+        if (map.TryGetValue(key, out int k)) return k;
+        return map.MinBy(e => Math.Abs(e.Key - key)).Value;
+    }
     /// <summary>Semitones added to every note (a library fix for an octave error).</summary>
     public double Transpose { get; init; }
     /// <summary>True when a library entry decided this, false when it's the built-in guess.</summary>
@@ -50,12 +63,14 @@ public static class InstrumentGuesser
                 Program = e.Program ?? guess.Program,
                 IsDrum = drum,
                 DrumKey = e.DrumKey ?? guess.DrumKey,
+                // A drum key from the library is the one to use, whatever the pitch.
+                DrumKeysByPitch = e.DrumKey != null || !drum ? null : guess.DrumKeysByPitch,
                 Transpose = e.Transpose ?? 0,
                 FromLibrary = true,
                 Reason = "library",
                 Guessed = guess.IsDrum ? guess.Describe() : guess.Name,
             };
-            if (inst.IsDrum) usedDrumKeys.Add(inst.DrumKey);
+            if (inst.IsDrum) usedDrumKeys.UnionWith((inst.DrumKeysByPitch?.Values ?? Enumerable.Empty<int>()).Append(inst.DrumKey));
             result[s.Index] = inst;
         }
         foreach (var s in bank.All.OrderBy(s => s.Index))
@@ -82,6 +97,19 @@ public static class InstrumentGuesser
             {
                 Index = s.Index, Hash = s.Hash, Name = GeneralMidi.DrumName(key), IsDrum = true, DrumKey = key, Program = 0,
                 Reason = $"no steady pitch; {f.CrossingsPerSecond:F0} crossings/s, {(s.Loops ? "looped" : $"{f.ShotSeconds:F2} s one-shot")}",
+            };
+        }
+
+        if (f.TunedDrum)
+        {
+            var (key, byPitch) = TunedDrumKeys(f, usedDrumKeys);
+            if (reserve) usedDrumKeys.UnionWith(byPitch.Values.Append(key));
+            return new SampleInstrument
+            {
+                Index = s.Index, Hash = s.Hash, Name = GeneralMidi.DrumName(key), IsDrum = true, DrumKey = key, Program = 0,
+                DrumKeysByPitch = byPitch,
+                Reason = $"pitch drops {-f.PitchGlide!.Value:F1} semitones as it dies away: a tuned drum"
+                    + (byPitch.Values.Distinct().Count() > 1 ? $", {f.Keys.Count} pitches over {byPitch.Values.Distinct().Count()} drums" : ""),
             };
         }
 
@@ -162,6 +190,31 @@ public static class InstrumentGuesser
             if (f.HeldLevel is not >= 0.9 || f.Vibrato >= 0.2 || !f.Loops) continue;
             result[i] = inst with { Program = 19, Name = GeneralMidi.ProgramName(19), Reason = "low, held steady in an organ-led song: organ pedal" };
         }
+    }
+
+    /// <summary>Toms, low to high: where a tuned drum's hits go, spread by the pitch they're played at.</summary>
+    private static readonly int[] Toms = { 41, 43, 45, 47, 48, 50 };
+
+    /// <summary>
+    /// Drum keys for a tuned drum: its played pitches spread over the toms, low to high, about
+    /// a tom for every two semitones (closer pitches share a drum), the whole set placed where
+    /// its register puts it (under C3 the floor toms, over C5 the high tom). Its main key is the
+    /// one for its usual pitch.
+    /// </summary>
+    private static (int Key, Dictionary<int, int> ByPitch) TunedDrumKeys(SampleFeatures f, HashSet<int> used)
+    {
+        var keys = f.Keys.Count > 0 ? f.Keys : new[] { f.MedianKey ?? 48 };
+        // Toms other samples haven't taken; all of them if every one has.
+        var free = Toms.Where(t => !used.Contains(t)).ToArray();
+        if (free.Length == 0) free = Toms;
+        int n = free.Length, lo = keys[0], hi = keys[^1];
+        int median = f.MedianKey ?? keys[keys.Count / 2];
+        double step = Math.Max(2.0, (hi - lo) / Math.Max(1.0, n - 1));
+        int Step(int k) => Math.Min(n - 1, (int)Math.Round((k - lo) / step, MidpointRounding.AwayFromZero));
+        int Register(int k) => Math.Clamp((k - 36) * n / 36, 0, n - 1);
+        int first = Math.Clamp(Register(median) - Step(median), 0, n - 1 - Step(hi));
+        var map = keys.ToDictionary(k => k, k => free[first + Step(k)]);
+        return (free[first + Step(Math.Clamp(median, lo, hi))], map);
     }
 
     /// <summary>A General MIDI drum key for an unpitched sample, kept distinct from keys already used.</summary>
