@@ -19,6 +19,15 @@ public static class PitchDetector
         if (x == null) return (null, 0);
         var (lag, dip) = Yin(x);
         if (lag <= 0) return (null, 0);
+        // A loop repeats exactly after its own length, so YIN finds a perfect period there even
+        // when the loop holds dozens of cycles of a rough, noisy tone (Fatal Fury Special's brass
+        // rip: 54 cycles of F#6 in a 1,168-sample loop, read as A0). A clear shorter period that
+        // fits the loop a whole number of times, give or take, is the tone's.
+        int loopLen = s.Loops ? s.Pcm.Length - s.LoopStart : 0;
+        if (loopLen >= LongLoop && Math.Abs(lag - loopLen) <= 2
+            && ShorterPeriod(x, (int)Math.Round(lag) - 2) is (double inner, double innerDip)
+            && loopLen / inner >= MinCycles && Math.Abs(loopLen / inner - Math.Round(loopLen / inner)) <= 0.15)
+            (lag, dip) = (inner, innerDip);
         double hz = Rate / lag;
         double key = 69 + 12 * Math.Log2(hz / 440.0);
         return (key, Math.Clamp(1 - dip, 0, 1));
@@ -191,6 +200,21 @@ public static class PitchDetector
         double energy = 0;
         foreach (var v in x) energy += v * v;
         return energy / x.Length < 4 ? null : x; // silence
+    }
+
+    /// <summary>A loop this long (samples) may hold many cycles rather than one.</summary>
+    private const int LongLoop = 256;
+    /// <summary>Cycles of the shorter period the loop must hold (a one-cycle wave with a strong overtone holds two or four).</summary>
+    private const int MinCycles = 8;
+    /// <summary>How clear a period inside a loop must be to stand for the loop's tone.</summary>
+    private const double InnerThreshold = 0.4;
+
+    /// <summary>The clearest period under <paramref name="below"/> whose dip is under <see cref="InnerThreshold"/>, or null.</summary>
+    private static (double Lag, double Dip)? ShorterPeriod(double[] x, int below)
+    {
+        int w = Math.Min(Window, x.Length / 2);
+        var (lag, dip) = Yin(x, w, MinLag, Math.Min(below, x.Length - w - 1));
+        return lag > 0 && dip < InnerThreshold ? (lag, dip) : null;
     }
 
     /// <summary>The best period in samples (with parabolic refinement) and its normalised difference (0 = perfect).</summary>

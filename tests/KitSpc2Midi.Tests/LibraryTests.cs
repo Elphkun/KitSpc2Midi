@@ -518,4 +518,21 @@ public class LibraryTests
         Assert.True(q.SecondsAt(end) < a.File.PlaySeconds * 0.6);
         Assert.All(q.Parts, p => Assert.All(p.Notes, n => Assert.True(n.Start < end)));
     }
+
+    [Fact]
+    public void TerryBogardsBrassRipStaysInRange()
+    {
+        // Fatal Fury Special, "Terry Bogard": the brass rip up into each stab is a sample whose
+        // 1,168-sample loop holds 54 cycles of a rough F#6. The loop repeats exactly after its
+        // own length, so its pitch was read as A0 and the rips were written five octaves down,
+        // chopped into dozens of blips under the bass staff. The clear period inside the loop is
+        // the tone's.
+        if (AnalyzeTrack("ffus.rsn", "ffus-05") is not { } a) return;
+        Assert.InRange(a.Song.Tunings[0x14].BaseKey!.Value, 89, 91.5);
+        foreach (var p in a.Sheet.Parts.Where(p => !p.IsDrums))
+        {
+            var (lo, hi) = GeneralMidi.Range(p.Program);
+            Assert.DoesNotContain(p.Notes, n => n.Keys.Any(k => k < lo - 2 || k > hi + 2));
+        }
+    }
 }

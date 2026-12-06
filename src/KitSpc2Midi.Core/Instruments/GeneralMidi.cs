@@ -33,5 +33,29 @@ public static class GeneralMidi
     };
 
     public static string ProgramName(int program) => program is >= 0 and < 128 ? Programs[program] : $"Program {program}";
+    /// <summary>
+    /// The keys an instrument can play, roughly (a player's practical range; synths and pianos
+    /// the keyboard's). For spotting notes a score couldn't give that player.
+    /// </summary>
+    public static (int Low, int High) Range(int program) => program switch
+    {
+        >= 0 and <= 7 => (21, 108),
+        >= 8 and <= 15 => (36, 108),
+        >= 16 and <= 23 => (24, 108),
+        >= 24 and <= 31 => (40, 88),
+        >= 32 and <= 39 => (28, 67),
+        40 => (55, 103), 41 => (48, 91), 42 => (36, 76), 43 => (28, 67), 47 => (40, 55),
+        >= 44 and <= 46 => (23, 103),
+        >= 48 and <= 55 => (28, 96),
+        56 or 59 => (52, 84), 57 => (40, 77), 58 => (28, 58), 60 => (34, 77),
+        >= 61 and <= 63 => (34, 84),
+        68 => (58, 91), 69 => (52, 81), 70 => (34, 75), 71 => (50, 94),
+        >= 64 and <= 67 => (40, 88),
+        72 => (74, 108),
+        >= 73 and <= 79 => (60, 96),
+        >= 104 and <= 111 => (36, 96),
+        _ => (21, 108),
+    };
+
     public static string DrumName(int key) => DrumNames.TryGetValue(key, out var n) ? n : $"Drum {key}";
 }
