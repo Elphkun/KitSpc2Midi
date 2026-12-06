@@ -9,7 +9,26 @@ different directions: keep every detail of what the sound chip plays (data fidel
 produce a score a person can actually read and play (readability). A slider lets you choose
 where to land between the two, song by song.
 
-It comes as a Windows app (`KitSPC2MIDI.exe`) and a command line tool (`spc2midi`).
+It comes as an app (`KitSPC2MIDI`) and a command line tool (`spc2midi`), for Windows, macOS
+(Apple silicon and Intel) and Linux.
+
+## Download
+
+Get the latest version from the [Releases page](https://github.com/Elphkun/KitSpc2Midi/releases).
+Nothing else needs installing.
+
+- **Windows**: `KitSPC2MIDI-<version>-windows-x64.zip`. Unzip it anywhere and run
+  `KitSPC2MIDI.exe`. Windows SmartScreen may warn about an unknown publisher: choose
+  **More info**, then **Run anyway**.
+- **macOS**: `…-macos-apple-silicon.zip` for M1 and later, `…-macos-intel.zip` for older Macs.
+  Unzip it and drag `KitSPC2MIDI.app` to Applications. The app isn't signed by an Apple
+  developer account, so the first time macOS will refuse to open it: open **System Settings >
+  Privacy & Security**, scroll down and click **Open Anyway** (on macOS 14 and older,
+  Control-click the app and choose **Open**). Or, in Terminal:
+  `xattr -dr com.apple.quarantine /Applications/KitSPC2MIDI.app` (and the same for
+  `spc2midi`). **Listen** opens the song in your default audio player.
+- **Linux**: `…-linux-x64.tar.gz`. Unpack it with `tar -xzf` and run `./KitSPC2MIDI` or
+  `./spc2midi`. **Listen** opens the song in your default audio player.
 
 ## What it makes
 
@@ -68,7 +87,7 @@ The as-played MIDI keeps every voice, whatever the score leaves out.
 
 ## The app
 
-Run `KitSPC2MIDI.exe` (the `KitSpc2Midi.Gui` project), or drop an `.spc`, an `.rsn` or a folder on it.
+Run `KitSPC2MIDI` (the `KitSpc2Midi.Gui` project), or drop an `.spc`, an `.rsn` or a folder on it.
 
 - **Open** an SPC, an RSN (or `.rar`, `.zip`, `.7z`) or a whole folder. Click a song to preview
   it; checked songs are exported.
@@ -201,6 +220,14 @@ Tests that use real songs look for them in `test-files/` (not committed), in the
 by the `KITSPC2MIDI_SONGS` environment variable, or in an `SPCs` folder in your home folder
 (subfolders included). They use `smt-17.spc` (Shin Megami Tensei, "Jakyou") and `dance-05.spc`
 (Tuff E Nuff, "Syoh"), and skip any that aren't found.
+
+### Making a release
+
+Push a tag named for the version, for example `v0.2.0`. The release workflow
+(`.github/workflows/release.yml`) runs the tests, builds Windows, macOS (Apple silicon and Intel)
+and Linux packages with the version from the tag, and puts them on a new GitHub release. A tag
+with a dash, like `v0.2.0-beta`, makes a pre-release. **Run workflow** on the Actions tab builds
+the same packages as downloads, without a release.
 
 ## Thanks
 
