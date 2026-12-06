@@ -34,6 +34,11 @@ public sealed class ExportSettings
     public bool LeadWithMelody { get; set; } = true;
     /// <summary>The part to lead with, by the arranger's name, instead of the one found (hand-picked).</summary>
     public string? MelodyPart { get; set; }
+    /// <summary>
+    /// The countermelody, by the arranger's name, instead of the one found (hand-picked); empty
+    /// for none. Only with <see cref="LeadWithMelody"/>.
+    /// </summary>
+    public string? CountermelodyPart { get; set; }
     /// <summary>Skip songs shorter than this many seconds before they repeat or stop (0 = keep all).</summary>
     public double MinSeconds { get; set; }
 
@@ -150,7 +155,7 @@ public static class SpcSongExporter
         var q = Quantizer.Quantize(arranged, a.File.Title.Length > 0 ? a.File.Title : "SPC", a.File.Artist, s.Sheet);
         q.Parts.RemoveAll(p => s.SheetExclude.Contains(p.Name));
         RepeatMarks.Apply(q, a.Loop);
-        if (s.LeadWithMelody) MelodyFinder.Apply(q, s.MelodyPart);
+        if (s.LeadWithMelody) MelodyFinder.Apply(q, s.MelodyPart, s.CountermelodyPart);
         if (s.Arrange.HoldThroughEcho) EchoRing.Apply(q, a.Song.Log.Echo);
         foreach (var p in q.Parts)
             if (s.Staves.TryGetValue(p.Name, out var mode) || (p.SourceName != null && s.Staves.TryGetValue(p.SourceName, out mode))) p.Staff = mode;

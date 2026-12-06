@@ -41,11 +41,14 @@ using KitSpc2Midi.Core.Spc;
 //     --no-melody                          keep the parts as they are; by default the part carrying the tune
 //                                          is found and written first, named "Melody", at f over an mp band
 //                                          (the score and the quantized MIDI only; the SNES MIDI is untouched)
+//     --countermelody "Part name"|none     the second line that sings, written second at mf (by default
+//                                          found when one stands out; none: no countermelody)
 //   Hand-picked choices per game: a game file beside the archive ("tsp.rsn" -> "tsp.instruments.json"),
 //   or "instruments.json" beside loose SPCs, is used automatically by convert, info and report. It holds
 //   instruments per sample (as a library file, winning over libraries) and the melody part per song.
 //     --game-file file.json                use this game file instead;  --no-game-file  ignore it
 //   spc2midi pick    <file.rsn|file.spc> --track N|name [--sample 0D=33]... [--melody "Part name"|--melody auto]
+//                                       [--countermelody "Part name"|none|auto]
 //     Writes choices to the game file: --sample sets a sample's General MIDI program (by its number as
 //     "info" lists it; =auto takes the pick back), --melody marks the song's melody part (auto: let it be found).
 //     With nothing to set it lists the song's samples, parts and the choices already made.
@@ -82,7 +85,7 @@ string? csvPath = null;
 int? voiceArg = null;
 bool bend = true, expression = true, snap = true, piano = false, keepDrums = false, soundfont = false;
 var libraryPaths = new List<string>();
-string? gameFileArg = null, melodyArg = null;
+string? gameFileArg = null, melodyArg = null, counterArg = null;
 bool useGameFile = true, leadWithMelody = true;
 var samplePicks = new List<string>();
 bool sheet = false, triplets = true, swing = true, realign = true, partFiles = false, strictSplit = false;
@@ -115,6 +118,7 @@ for (int i = 2; i < args.Length; i++)
         case "--game-file": gameFileArg = args[++i]; break;
         case "--no-game-file": useGameFile = false; break;
         case "--melody": melodyArg = args[++i]; break;
+        case "--countermelody": counterArg = args[++i]; break;
         case "--no-melody": leadWithMelody = false; break;
         case "--sample": samplePicks.Add(args[++i]); break;
         case "--detail": detail = args[++i].ToLowerInvariant(); break;
@@ -349,6 +353,15 @@ try
                     Console.WriteLine(auto ? $"{source.Name}: melody found automatically" : $"{source.Name}: melody is \"{melodyArg.Trim()}\"");
                     changed = true;
                 }
+                if (counterArg != null)
+                {
+                    string c = counterArg.Trim();
+                    bool auto = c.ToLowerInvariant() == "auto";
+                    bool none = c.ToLowerInvariant() == "none";
+                    game.SetCountermelody(source.Name, auto ? null : none ? "" : c);
+                    Console.WriteLine(auto ? $"{source.Name}: countermelody found automatically" : none ? $"{source.Name}: no countermelody" : $"{source.Name}: countermelody is \"{c}\"");
+                    changed = true;
+                }
                 if (changed)
                 {
                     string saved = game.Save(source, gameFileArg);
@@ -364,9 +377,11 @@ try
                     if (a.Song.Features[index].Uses == 0) continue;
                     Console.WriteLine($"  {index:X2}  {inst.Describe(),-36} {(inst.FromLibrary ? "picked" : "guess: " + inst.Reason)}");
                 }
-                Console.WriteLine("Parts (pick with --melody \"name\"):");
+                Console.WriteLine("Parts (pick with --melody \"name\", --countermelody \"name\"):");
                 foreach (var p in a.Sheet.Parts)
-                    Console.WriteLine($"  {(p.IsMelody ? "*" : " ")} {p.SourceName ?? p.Name}{(p.IsMelody ? $"  (melody{(game.MelodyOf(source.Name) != null ? ", picked" : ", found")})" : "")}");
+                    Console.WriteLine($"  {(p.IsMelody ? "*" : p.IsCountermelody ? "+" : " ")} {p.SourceName ?? p.Name}"
+                        + (p.IsMelody ? $"  (melody{(game.MelodyOf(source.Name) != null ? ", picked" : ", found")})" : "")
+                        + (p.IsCountermelody ? $"  (countermelody{(game.CountermelodyOf(source.Name) != null ? ", picked" : ", found")})" : ""));
                 return 0;
             }
         case "wav":
@@ -440,6 +455,7 @@ void Convert(SpcSource source, bool batch)
     var settings = Settings();
     if (GameFor(source) is { } game) settings = game.For(settings, source.Name);
     if (melodyArg != null) settings.MelodyPart = melodyArg;
+    if (counterArg != null) settings.CountermelodyPart = counterArg.Trim().ToLowerInvariant() == "none" ? "" : counterArg;
     string name = source.Name;
     // Loose SPCs get their MIDI beside them; songs from "game.rsn" go in a "game" folder beside it.
     string home = Path.GetDirectoryName(Path.GetFullPath(source.Path))!;

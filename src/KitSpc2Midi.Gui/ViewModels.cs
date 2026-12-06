@@ -61,7 +61,7 @@ public sealed class PartRow : Observable
 {
     private int _staff;
     private string _info = "";
-    private bool _melody;
+    private bool _melody, _counter;
     internal bool Syncing;
     public required string Name { get; init; }
     /// <summary>The arranger's name for the part (what a melody pick is saved as).</summary>
@@ -74,6 +74,12 @@ public sealed class PartRow : Observable
         set { if (Set(ref _melody, value) && !Syncing) Owner?.PickMelody(this, value); }
     }
     public bool CanBeMelody => !IsDrums;
+    /// <summary>The second line that sings, written after the melody at mf. Ticking another part picks it for this song.</summary>
+    public bool IsCountermelody
+    {
+        get => _counter;
+        set { if (Set(ref _counter, value) && !Syncing) Owner?.PickCountermelody(this, value); }
+    }
     public required bool IsDrums { get; init; }
     public required IBrush Color { get; init; }
     /// <summary>Index into <see cref="StaffChoices"/>; same order as <see cref="StaffMode"/>.</summary>
@@ -207,6 +213,19 @@ public sealed class MainViewModel : Observable
         // Ticking a part picks it. Unticking a picked melody goes back to finding it; unticking
         // the one found means no melody at all (saved as an empty name).
         _game.SetMelody(song, on ? row.SourceName : picked && _game.MelodyOf(song) != "" ? null : "");
+        SaveGame();
+        Schedule();
+    }
+
+    /// <summary>Use (or stop using) a part as the song's countermelody, and save the choice for the game.</summary>
+    public void PickCountermelody(PartRow row, bool on)
+    {
+        if (SelectedSong == null) return;
+        string song = SelectedSong.FileName;
+        bool picked = _game.CountermelodyOf(song) != null;
+        // As with the melody: ticking picks; unticking a pick goes back to finding one, unticking
+        // the one found means none.
+        _game.SetCountermelody(song, on ? row.SourceName : picked && _game.CountermelodyOf(song) != "" ? null : "");
         SaveGame();
         Schedule();
     }
@@ -663,9 +682,12 @@ public sealed class MainViewModel : Observable
             };
             row.Syncing = true;
             row.IsMelody = part.IsMelody;
+            row.IsCountermelody = part.IsCountermelody;
             row.Syncing = false;
             string melody = part.IsMelody
                 ? $"melody ({part.SourceName}, {(_game.MelodyOf(SelectedSong?.FileName ?? "") is string m && m.Length > 0 ? "your pick" : "found")})   ·   "
+                : part.IsCountermelody
+                ? $"countermelody ({part.SourceName}, {(_game.CountermelodyOf(SelectedSong?.FileName ?? "") is string c && c.Length > 0 ? "your pick" : "found")})   ·   "
                 : "";
             row.Info = $"{melody}{part.Notes.Count} notes{staff}";
         }

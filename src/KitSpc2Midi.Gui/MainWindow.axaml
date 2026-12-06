@@ -200,14 +200,16 @@
       <ItemsControl Grid.Row="4" ItemsSource="{Binding Parts}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="local:PartRow">
-            <Grid ColumnDefinitions="18,180,140,84,*" Margin="0,1">
+            <Grid ColumnDefinitions="18,180,140,84,84,*" Margin="0,1">
               <Border Width="10" Height="10" CornerRadius="2" Background="{Binding Color}" VerticalAlignment="Center" />
               <TextBlock Grid.Column="1" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
               <ComboBox Grid.Column="2" ItemsSource="{x:Static local:PartRow.StaffChoices}" SelectedIndex="{Binding Staff}"
                         IsEnabled="{Binding CanChooseStaff}" HorizontalAlignment="Stretch" Margin="0,0,8,0" />
               <CheckBox Grid.Column="3" Content="Melody" IsChecked="{Binding IsMelody}" IsVisible="{Binding CanBeMelody}"
                         ToolTip.Tip="Lead the score with this part. Saved for this song in the game's instruments file; untick to let the app find the melody again." />
-              <TextBlock Grid.Column="4" Text="{Binding Info}" Classes="hint" VerticalAlignment="Center" />
+              <CheckBox Grid.Column="4" Content="Counter" IsChecked="{Binding IsCountermelody}" IsVisible="{Binding CanBeMelody}"
+                        ToolTip.Tip="Write this part second, as the countermelody, at mf. Saved for this song in the game's instruments file; untick to let the app find one again." />
+              <TextBlock Grid.Column="5" Text="{Binding Info}" Classes="hint" VerticalAlignment="Center" />
             </Grid>
           </DataTemplate>
         </ItemsControl.ItemTemplate>

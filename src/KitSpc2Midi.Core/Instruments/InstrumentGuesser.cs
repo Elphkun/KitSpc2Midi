@@ -163,10 +163,21 @@ public static class InstrumentGuesser
         if (singleCycle && held && f.Vibrato >= 0.5) return Tonal(81, "sustained single-cycle wave with vibrato: synth lead");
         if (singleCycle && held) return Tonal(16, "sustained single-cycle wave with harmonics: drawbar organ");
         if (bright) return Tonal(median >= 66 ? 56 : 61, "sustained, bright");
+        // Read at the tuned key, a bright tone a few cents off smears its upper harmonics and can
+        // fall just short of bright (Chrono Trigger's trumpet in "Courage and Pride", taken for
+        // strings). Where the loop's true period is barely different (it holds about as much of
+        // the energy) and the tone there is clearly bright, it's brass.
+        if (f.PeriodGain <= TruePeriodGain && f.TrueBrightness >= TrueBright)
+            return Tonal(median >= 66 ? 56 : 61, "sustained, bright at its true period");
         if (longLoop) return Tonal(48, "sustained, long moving loop: ensemble");
         if (held) return Tonal(48, "sustained, recorded attack");
         return Tonal(48, "sustained");
     }
+
+    /// <summary>The true period holds at most this much more energy than the tuned key's: the same reading, sharpened.</summary>
+    private const double TruePeriodGain = 1.1;
+    /// <summary>Brightness at the true period that counts as bright with a margin (the plain line is 3.5).</summary>
+    private const double TrueBright = 3.6;
 
     /// <summary>
     /// In a song led by organ (most tonal key-ons on organ samples), a low sample that holds

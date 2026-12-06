@@ -12,6 +12,13 @@ public sealed class SampleFeatures
     public double Brightness { get; init; }
     /// <summary>Energy in odd harmonics (3, 5, 7...) over even ones (2, 4, 6...). Squares and clarinets are high.</summary>
     public double OddEvenRatio { get; init; }
+    /// <summary>
+    /// <see cref="Brightness"/> measured at the period the loop really repeats at (the one whose
+    /// harmonics hold the most energy, within a semitone of the tuned key), rather than at the key.
+    /// </summary>
+    public double TrueBrightness { get; init; }
+    /// <summary>How much more of the loop's energy that true period's harmonics hold than the tuned key's (1 = the same).</summary>
+    public double PeriodGain { get; init; } = 1;
     /// <summary>Zero crossings per second at the pitch the song mostly plays it; a rough measure of noisiness or brightness for drums.</summary>
     public double CrossingsPerSecond { get; init; }
     /// <summary>Length in seconds at the pitch the song mostly plays it (one-shot samples only; 0 for looped).</summary>
@@ -93,8 +100,8 @@ public sealed class SampleFeatures
             double medianSemis = shapes.Count == 0 ? 0 : Median(shapes.Select(n => n.Semitones));
             double rate = 32000 * Math.Pow(2, medianSemis / 12);
 
-            double fund = 0, bright = 0, oddEven = 1;
-            if (pitched && s.Loops) (fund, bright, oddEven) = Harmonics(s, key!.Value);
+            double fund = 0, bright = 0, oddEven = 1, trueBright = 0, gain = 1;
+            if (pitched && s.Loops) (fund, bright, oddEven, trueBright, gain) = Harmonics(s, key!.Value);
 
             double period = key is double bk ? 32000 / (440 * Math.Pow(2, (bk - 69) / 12)) : 0;
             var held = shapes.Where(n => n.Held != null).Select(n => n.Held!.Value).ToList();
@@ -110,6 +117,8 @@ public sealed class SampleFeatures
                 Fundamental = fund,
                 Brightness = bright,
                 OddEvenRatio = oddEven,
+                TrueBrightness = trueBright,
+                PeriodGain = gain,
                 CrossingsPerSecond = Crossings(s) * rate,
                 ShotSeconds = s.Loops ? 0 : s.Pcm.Length / rate,
                 Uses = shapes.Count,
@@ -204,13 +213,50 @@ public sealed class SampleFeatures
         return n == 0 ? 0 : (double)count / n;
     }
 
-    /// <summary>Harmonic content of the loop, from a DFT over a whole number of periods.</summary>
-    private static (double Fundamental, double Brightness, double OddEven) Harmonics(BrrSample s, double baseKey)
+    /// <summary>
+    /// Harmonic content of the loop, from a DFT over a whole number of periods at the tuned key;
+    /// with the brightness at the loop's true period and how much better that period fits.
+    /// </summary>
+    private static (double Fundamental, double Brightness, double OddEven, double TrueBrightness, double Gain) Harmonics(BrrSample s, double baseKey)
     {
         double period = 32000 / (440 * Math.Pow(2, (baseKey - 69) / 12));
         int loopLen = s.Pcm.Length - s.LoopStart;
-        if (loopLen < 8 || period < 4) return (0, 0, 1);
-        // Analyse a whole number of periods, about 4096 samples, playing the loop round.
+        if (loopLen < 8 || period < 4) return (0, 0, 1, 0, 1);
+        var atKey = Spectrum(s, period, loopLen);
+        double total = atKey.Sum();
+        if (total <= 0) return (0, 0, 1, 0, 1);
+        double odd = 0, even = 0;
+        for (int h = 2; h <= 16; h++) { if (h % 2 == 1) odd += atKey[h]; else even += atKey[h]; }
+
+        // The base key is tuned to the nearest note the song plays (a third of a semitone off, at
+        // times), and a cycle a few cents off smears its upper harmonics over a few thousand
+        // samples: Chrono Trigger's trumpet reads a shade duller in some songs than in others.
+        // The true period is the one whose harmonics hold the most of the loop's energy; look
+        // for it within a semitone. A loop of whole cycles repeats exactly at a whole fraction
+        // of its length: try those too.
+        var tries = Enumerable.Range(-24, 49).Select(i => period * (1 + i * 0.0025)).ToList();
+        for (int k = Math.Max(1, (int)(loopLen / period / 1.06)); k <= loopLen / period / 0.94 + 1; k++)
+            if (Math.Abs(loopLen / (double)k / period - 1) <= 0.06) tries.Add(loopLen / (double)k);
+        double best = period, bestEnergy = total;
+        foreach (double p in tries)
+        {
+            double e = Spectrum(s, p, loopLen).Sum();
+            if (e > bestEnergy * (1 + 1e-9)) { bestEnergy = e; best = p; }
+        }
+        var atBest = best == period ? atKey : Spectrum(s, best, loopLen);
+        return (atKey[1] / total, Bright(atKey), even <= 0 ? 99 : odd / even, Bright(atBest), bestEnergy / total);
+    }
+
+    private static double Bright(double[] energy)
+    {
+        double total = energy.Sum(), b = 0;
+        for (int h = 1; h <= 16; h++) b += h * energy[h] / total;
+        return b;
+    }
+
+    /// <summary>Energy in harmonics 1-16 of <paramref name="period"/>, over about 4096 samples of the loop played round.</summary>
+    private static double[] Spectrum(BrrSample s, double period, int loopLen)
+    {
         int periods = Math.Max(1, (int)(4096 / period));
         int n = (int)Math.Round(periods * period);
         var x = new double[n];
@@ -221,16 +267,8 @@ public sealed class SampleFeatures
         {
             double re = 0, im = 0, w = 2 * Math.PI * h * periods / n;
             for (int i = 0; i < n; i++) { re += (x[i] - mean) * Math.Cos(w * i); im += (x[i] - mean) * Math.Sin(w * i); }
-            energy[h] = re * re + im * im;
+            energy[h] = (re * re + im * im) / ((double)n * n);
         }
-        double total = energy.Sum();
-        if (total <= 0) return (0, 0, 1);
-        double bright = 0, odd = 0, even = 0;
-        for (int h = 1; h <= 16; h++)
-        {
-            bright += h * energy[h] / total;
-            if (h > 1) { if (h % 2 == 1) odd += energy[h]; else even += energy[h]; }
-        }
-        return (energy[1] / total, bright, even <= 0 ? 99 : odd / even);
+        return energy;
     }
 }

@@ -20,7 +20,7 @@ public static class MelodyFinder
     /// <summary>Everything else when a melody stands out: mp (velocity about 87).</summary>
     public const int AccompanimentLevel = 7;
 
-    public sealed record Candidate(QPart Part, double Score, string Why);
+    public sealed record Candidate(QPart Part, double Score, string Why, double Coverage = 0, int Median = 0);
 
     /// <summary>Every pitched part with enough notes to judge, best melody first.</summary>
     public static List<Candidate> Rank(QSong q)
@@ -64,7 +64,7 @@ public static class MelodyFinder
             string why = $"key {s.Median}, steps {s.Steps:P0} skips {s.Skips:P0} repeats {s.Repeats:P0} leaps {s.Leaps:P0}, "
                 + $"{s.Pitches} pitches, plays {s.Coverage:P0}, chords {s.Chords:P0}, {s.Rate:F1}/quarter, level {s.Level}"
                 + (under != null ? $", {share:P0} in step under {under.Name}" : "");
-            result.Add(new Candidate(p, score, why));
+            result.Add(new Candidate(p, score, why, s.Coverage, s.Median));
         }
         // A tune can lie low: when the line that sings best is under the treble and nothing
         // above it comes close (The Farm's deep strings, under a flute that plays a phrase now
@@ -138,23 +138,75 @@ public static class MelodyFinder
     /// given, else the one found. It goes first, is named "Melody", plays at f over an mp band,
     /// and a pad or string section carrying it becomes a solo voice. Returns the melody part.
     /// </summary>
-    public static QPart? Apply(QSong q, string? chosen = null)
+    public static QPart? Apply(QSong q, string? chosen = null, string? counterChosen = null)
     {
-        var ranked = chosen == null ? Rank(q) : null;
-        QPart? melody = chosen != null
-            ? q.Parts.FirstOrDefault(p => !p.IsDrums && string.Equals(p.Name, chosen, StringComparison.OrdinalIgnoreCase))
-            : ranked!.Count > 0 && ranked[0].Score >= MinScore ? ranked[0].Part : null;
+        var ranked = Rank(q);
+        QPart? Named(string name) => q.Parts.FirstOrDefault(p => !p.IsDrums && string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+        QPart? melody = chosen != null ? Named(chosen) : ranked.Count > 0 && ranked[0].Score >= MinScore ? ranked[0].Part : null;
         if (melody == null) return null;
-        if (ranked != null) HandOff(q, melody, ranked);
+        if (chosen == null) { PhraseHandOff(q, melody, ranked); HandOff(q, melody, ranked); }
+        // The countermelody is picked before the melody's name changes, from the parts as ranked.
+        QPart? counter = counterChosen == null ? FindCountermelody(q, melody, ranked)
+            : counterChosen.Length == 0 ? null : Named(counterChosen);
+        if (counter == melody) counter = null;
         melody.SourceName = melody.Name;
         melody.Name = MelodyName;
         melody.IsMelody = true;
         melody.Program = SoloProgram(melody);
         q.Parts.Remove(melody);
         q.Parts.Insert(0, melody);
+        if (counter != null)
+        {
+            counter.SourceName = counter.Name;
+            counter.Name = CountermelodyName;
+            counter.IsCountermelody = true;
+            // A section playing a wide line (strings in octaves) keeps its section: one violin can't reach it.
+            int solo = SoloProgram(counter);
+            var (lo, hi) = KitSpc2Midi.Core.Instruments.GeneralMidi.Range(solo);
+            if (counter.Notes.All(n => n.Keys.All(k => k >= lo && k <= hi))) counter.Program = solo;
+            q.Parts.Remove(counter);
+            q.Parts.Insert(1, counter);
+        }
         foreach (var p in q.Parts.Where(p => !p.IsDrums))
-            Scale(p, p == melody ? MelodyLevel : AccompanimentLevel);
+            Scale(p, p == melody ? MelodyLevel : p == counter ? CountermelodyLevel : AccompanimentLevel);
         return melody;
+    }
+
+    public const string CountermelodyName = "Countermelody";
+    /// <summary>The countermelody's usual loud note: mf, between the melody and the band.</summary>
+    public const int CountermelodyLevel = 10;
+    /// <summary>A countermelody must sing at least this share as well as the melody.</summary>
+    public const double CounterShare = 0.5;
+    /// <summary>And sound through at least this share of the song.</summary>
+    public const double CounterCoverage = 0.35;
+    /// <summary>Above this share of its notes struck with the melody's, a line is the melody's harmony, not a line of its own.</summary>
+    public const double CounterTogether = 0.6;
+
+    /// <summary>
+    /// The second line that sings (Mystic Quest's battle guitars under the organ tune): the next
+    /// most tune-like part that is no bass (a bass instrument, or the lowest part), plays through
+    /// a good part of the song, and moves on its own rather than note for note with the melody
+    /// (a harmony a third under it) or as its copy.
+    /// </summary>
+    public static QPart? FindCountermelody(QSong q, QPart melody, List<Candidate> ranked)
+    {
+        var top = ranked.FirstOrDefault(c => c.Part == melody);
+        if (top == null) return null;
+        int lowest = ranked.Min(c => c.Median);
+        var starts = melody.Notes.Where(n => n.Keys.Count > 0).Select(n => n.Start).ToHashSet();
+        foreach (var c in ranked)
+        {
+            if (c.Part == melody || c.Part.IsDrums) continue;
+            if (c.Score < Math.Max(MinScore, CounterShare * top.Score)) break;
+            if (c.Part.Program is >= 32 and <= 39 || c.Median == lowest && ranked.Count > 2) continue;
+            if (c.Coverage < CounterCoverage) continue;
+            var notes = c.Part.Notes.Where(n => n.Keys.Count > 0).ToList();
+            if (notes.Count == 0) continue;
+            double together = notes.Count(n => starts.Contains(n.Start)) / (double)notes.Count;
+            if (together > CounterTogether) continue;
+            return c.Part;
+        }
+        return null;
     }
 
     /// <summary>A part must score this share of the melody's to take the tune over while it rests.</summary>
@@ -243,6 +295,103 @@ public static class MelodyFinder
             }
         }
         melody.Notes.Sort((a, b) => a.Start.CompareTo(b.Start));
+    }
+
+    /// <summary>Bars in a phrase window for <see cref="PhraseHandOff"/>.</summary>
+    private const int PhraseBars = 2;
+    /// <summary>How much better another line must sing in a phrase, two phrases running, to take the tune.</summary>
+    private const double PhraseSwitch = 1.5;
+    /// <summary>The least a phrase must sing to take the tune.</summary>
+    private const double PhraseMin = 0.12;
+
+    /// <summary>
+    /// A melody part that turns to accompaniment for a while (Mystic Quest's battle flute runs
+    /// arpeggios under the tune, then takes it back) gives way there, phrase by phrase, to the
+    /// line that sings. In each two-bar window each line is scored as <see cref="Rank"/> scores a
+    /// part; another line takes the tune when it sings clearly better (half again as well) in two
+    /// windows running, and keeps it until the melody's own line sings at least as well again.
+    /// The two parts swap their notes there, so nothing is lost, and the melody names the
+    /// instrument where it changes hands.
+    /// </summary>
+    private static void PhraseHandOff(QSong q, QPart melody, List<Candidate> ranked)
+    {
+        int upb = q.Grid.UnitsPerBar, upq = Math.Max(1, q.Grid.UnitsPerQuarter);
+        int win = PhraseBars * upb;
+        if (win <= 0 || melody.Notes.Count == 0) return;
+        double top = ranked.FirstOrDefault(c => c.Part == melody)?.Score ?? 0;
+        int median = Median(melody);
+        var others = ranked.Where(c => c.Part != melody && !c.Part.IsDrums && c.Part.Program is not (>= 32 and <= 39)
+                && c.Score >= HandOffShare * top && c.Median >= median - 12)
+            .Select(c => c.Part).ToList();
+        if (others.Count == 0) return;
+        var lines = others.Prepend(melody).ToList();
+        int origin = q.Grid.BarStartAtOrBefore(melody.Notes.Min(n => n.Start));
+        int end = lines.SelectMany(p => p.Notes).Max(n => n.End);
+        int windows = (end - origin + win - 1) / win;
+        if (windows < 3) return;
+
+        // Who sings best in each window, if not the melody.
+        var leader = new QPart?[windows];
+        var value = new Dictionary<QPart, double>[windows];
+        for (int w = 0; w < windows; w++)
+        {
+            int from = origin + w * win, to = from + win;
+            value[w] = lines.ToDictionary(p => p, p => PhraseScore(p, from, to, lines, upq));
+        }
+        QPart? current = null;
+        for (int w = 0; w < windows; w++)
+        {
+            double mine = value[w][melody];
+            if (current != null && value[w][current] >= mine && value[w][current] >= PhraseMin) { leader[w] = current; continue; }
+            current = null;
+            var best = others.MaxBy(p => value[w][p])!;
+            bool Better(int i) => i < windows && value[i][best] >= PhraseMin && value[i][best] >= PhraseSwitch * value[i][melody];
+            if (Better(w) && Better(w + 1)) { current = best; leader[w] = best; }
+        }
+        if (leader.All(l => l == null)) return;
+
+        string own = Instrument(melody);
+        QPart? previous = null;
+        for (int w = 0; w < windows; w++)
+        {
+            int from = origin + w * win, to = from + win;
+            var lead = leader[w];
+            if (lead != null)
+            {
+                var mineNotes = melody.Notes.Where(n => n.Start >= from && n.Start < to).ToList();
+                var theirs = lead.Notes.Where(n => n.Start >= from && n.Start < to).ToList();
+                foreach (var n in mineNotes) { melody.Notes.Remove(n); lead.Notes.Add(n); }
+                foreach (var n in theirs) { lead.Notes.Remove(n); melody.Notes.Add(n); }
+                if (lead != previous && theirs.Count > 0 && Instrument(lead) != own) melody.Cues[theirs.Min(n => n.Start)] = Instrument(lead);
+            }
+            else if (previous != null && Instrument(previous) != own)
+            {
+                var back = melody.Notes.Where(n => n.Start >= from && n.Keys.Count > 0).OrderBy(n => n.Start).FirstOrDefault();
+                if (back != null) melody.Cues[back.Start] = own;
+            }
+            previous = lead;
+        }
+        foreach (var p in lines) p.Notes.Sort((a, b) => a.Start.CompareTo(b.Start));
+    }
+
+    /// <summary>How well a line sings in one stretch: <see cref="Rank"/>'s factors on its notes there.</summary>
+    private static double PhraseScore(QPart p, int from, int to, List<QPart> lines, int upq)
+    {
+        var notes = p.Notes.Where(n => n.Start >= from && n.Start < to && n.Keys.Count > 0).OrderBy(n => n.Start).ToList();
+        if (notes.Count < 3) return 0;
+        var tops = notes.Select(n => n.Keys.Max()).OrderBy(k => k).ToList();
+        int med = tops[tops.Count / 2];
+        double variety = Math.Min(1, tops.Distinct().Count() / 5.0);
+        int first = notes[0].Start, last = Math.Min(to, notes.Max(n => n.End));
+        double rate = notes.Count / Math.Max(1.0, (last - first) / (double)upq);
+        double pace = rate > 3 ? 3 / rate : rate < 0.35 ? rate / 0.35 : 1;
+        double single = 1 - 0.3 * notes.Count(n => n.Keys.Count > 1) / (double)notes.Count;
+        // A harmony: struck with a higher line, note for note.
+        var above = lines.Where(o => o != p).SelectMany(o => o.Notes.Where(n => n.Start >= from && n.Start < to && n.Keys.Count > 0))
+            .GroupBy(n => n.Start).ToDictionary(g => g.Key, g => g.Max(n => n.Keys.Max()));
+        double share = notes.Count(n => above.TryGetValue(n.Start, out int k) && k > n.Keys.Max()) / (double)notes.Count;
+        double harmony = share > HarmonyShare ? 1 - (share - HarmonyShare) / (1 - HarmonyShare) * 0.8 : 1;
+        return Contour(notes) * variety * pace * single * Low(med) * harmony;
     }
 
     /// <summary>How much a run of notes moves like a tune (the contour factor of <see cref="Rank"/>).</summary>

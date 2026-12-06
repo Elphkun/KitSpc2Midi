@@ -38,7 +38,7 @@ public static class RepeatMarks
             q.RepeatStartUnit = s;
             q.RepeatEndUnit = s + barsInLoop * upb;
             q.EndUnit = q.RepeatEndUnit;
-            Cut(q, q.EndUnit.Value);
+            TieAcross(q, Cut(q, q.EndUnit.Value));
             return;
         }
 
@@ -50,7 +50,7 @@ public static class RepeatMarks
             q.RepeatStartUnit = s;
             q.RepeatEndUnit = s + loopUnits;
             q.EndUnit = q.RepeatEndUnit;
-            Cut(q, q.EndUnit.Value);
+            TieAcross(q, Cut(q, q.EndUnit.Value));
             return;
         }
 
@@ -91,13 +91,40 @@ public static class RepeatMarks
         return null;
     }
 
-    private static void Cut(QSong q, int end)
+    /// <summary>Drop the music from <paramref name="end"/> on. Returns the notes it shortened, by part.</summary>
+    private static List<(QPart Part, QNote Note)> Cut(QSong q, int end)
     {
+        var held = new List<(QPart, QNote)>();
         foreach (var p in q.Parts)
         {
             p.Notes.RemoveAll(n => n.Start >= end);
             foreach (var n in p.Notes)
-                if (n.End > end) n.Length = end - n.Start;
+                if (n.End > end) { n.Length = end - n.Start; held.Add((p, n)); }
+        }
+        return held;
+    }
+
+    /// <summary>
+    /// A note still sounding at the end-repeat bar line goes on into the next pass: tie it over
+    /// the bar line into the same key at the start of the loop (the "tie into the repeat"), so a
+    /// player holds it instead of striking it again. A key the loop's first bar has no note of
+    /// is left to ring. A note held into the loop's first bar from before it (the first pass)
+    /// is already tied over that bar line like any other.
+    /// </summary>
+    private static void TieAcross(QSong q, List<(QPart Part, QNote Note)> held)
+    {
+        if (q.RepeatStartUnit is not int start) return;
+        foreach (var (p, n) in held)
+        {
+            if (p.IsDrums) continue;
+            var at = p.Notes.Where(m => m.Start <= start && m.End > start).ToList();
+            foreach (int k in n.Keys)
+            {
+                var m = at.FirstOrDefault(m => m.Keys.Contains(k));
+                if (m == null) { n.LetRing.Add(k); continue; }
+                n.TieOut.Add(k);
+                if (m.Start == start) m.TieIn.Add(k);
+            }
         }
     }
 }

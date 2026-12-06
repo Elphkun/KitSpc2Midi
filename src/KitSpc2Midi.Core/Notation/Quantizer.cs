@@ -32,6 +32,23 @@ public sealed class QNote
     /// <summary>Grace notes played just before this one.</summary>
     public List<int> Grace { get; } = new();
     public int End => Start + Length;
+    /// <summary>
+    /// Keys held over the end-repeat bar line into the next pass: tied there, into the same key
+    /// at the start of the loop (see <see cref="RepeatMarks"/>).
+    /// </summary>
+    public HashSet<int> TieOut { get; } = new();
+    /// <summary>Keys tied into from the end of the loop on the repeat: not struck again.</summary>
+    public HashSet<int> TieIn { get; } = new();
+    /// <summary>Keys held over the end-repeat bar line with nothing of theirs at the loop's start: left ringing.</summary>
+    public HashSet<int> LetRing { get; } = new();
+
+    /// <summary>A copy of this note's repeat ties, for the keys a copy of it keeps.</summary>
+    public void CopyRepeatTies(QNote to)
+    {
+        to.TieOut.UnionWith(TieOut.Intersect(to.Keys));
+        to.TieIn.UnionWith(TieIn.Intersect(to.Keys));
+        to.LetRing.UnionWith(LetRing.Intersect(to.Keys));
+    }
 }
 
 public sealed class QPart
@@ -41,6 +58,8 @@ public sealed class QPart
     public string? SourceName { get; set; }
     /// <summary>The part carrying the tune (see <see cref="MelodyFinder"/>).</summary>
     public bool IsMelody { get; set; }
+    /// <summary>The second line that sings, against the melody (see <see cref="MelodyFinder"/>).</summary>
+    public bool IsCountermelody { get; set; }
     public bool IsDrums { get; init; }
     public int MidiChannel { get; init; }
     /// <summary>The sound chip voice that plays it (-1: none, or the same as its MIDI channel).</summary>

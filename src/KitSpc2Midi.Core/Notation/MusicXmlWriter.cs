@@ -412,10 +412,16 @@ public static class MusicXmlWriter
                         var pitch = speller.Spell(n.Keys[k], k == 0 && nextKeys[st].TryGetValue(n, out int nk) ? nk : null);
                         (bool, string?)? trill = isStart && k == 0 && n.TrillUpper is int up
                             ? (true, speller.TrillAccidental(pitch, n.Keys[0], up)) : null;
-                        WriteNote(w, part, id, n.Keys[k], s.len, type, dots, grace: false, chord: k > 0,
-                            tieStart: s.tieStart, tieStop: s.tieStop,
+                        // Over the repeat: the last piece ties on into the loop's start, the first
+                        // piece there is tied into.
+                        int key = n.Keys[k];
+                        bool lastPiece = !s.tieStart;
+                        WriteNote(w, part, id, key, s.len, type, dots, grace: false, chord: k > 0,
+                            tieStart: s.tieStart || lastPiece && n.TieOut.Contains(key),
+                            tieStop: s.tieStop || isStart && n.TieIn.Contains(key),
                             shape: isStart && k == 0 && o.Articulations ? n.Shape : PitchShape.None,
-                            pitch, voice, staffNo, trill, tup is { } tp ? tp with { Start = tp.Start && k == 0, Stop = tp.Stop && k == 0 } : null);
+                            pitch, voice, staffNo, trill, tup is { } tp ? tp with { Start = tp.Start && k == 0, Stop = tp.Stop && k == 0 } : null,
+                            letRing: lastPiece && n.LetRing.Contains(key));
                     }
                 }
             }
@@ -494,12 +500,14 @@ public static class MusicXmlWriter
             {
                 var copy = new QNote { Start = n.Start, Length = n.Length, Keys = up, Volume = n.Volume, Shape = n.Shape, TrillUpper = n.TrillUpper };
                 copy.Grace.AddRange(n.Grace);
+                n.CopyRepeatTies(copy);
                 upper.Add(copy);
             }
             if (down.Count > 0)
             {
                 var copy = new QNote { Start = n.Start, Length = n.Length, Keys = down, Volume = n.Volume, Shape = n.Shape, TrillUpper = up.Count == 0 ? n.TrillUpper : null };
                 if (up.Count == 0) copy.Grace.AddRange(n.Grace);
+                n.CopyRepeatTies(copy);
                 lower.Add(copy);
             }
         }
@@ -687,7 +695,7 @@ public static class MusicXmlWriter
 
     private static void WriteNote(XmlWriter w, QPart part, string partId, int key, int units, string type, int dots,
         bool grace, bool chord, bool tieStart, bool tieStop, PitchShape shape, (string Step, int Alter, int Octave) pitch, string voice, int? staff,
-        (bool, string? accidental)? trill = null, Tuplet? tup = null)
+        (bool, string? accidental)? trill = null, Tuplet? tup = null, bool letRing = false)
     {
         w.WriteStartElement("note");
         if (grace) { w.WriteStartElement("grace"); w.WriteAttributeString("slash", "yes"); w.WriteEndElement(); }
@@ -725,11 +733,13 @@ public static class MusicXmlWriter
         if (staff != null) w.WriteElementString("staff", staff.ToString());
 
         bool tupMark = tup is { } tu && (tu.Start || tu.Stop);
-        if (tieStart || tieStop || shape != PitchShape.None || trill != null || tupMark)
+        if (tieStart || tieStop || letRing || shape != PitchShape.None || trill != null || tupMark)
         {
             w.WriteStartElement("notations");
             if (tieStop) { w.WriteStartElement("tied"); w.WriteAttributeString("type", "stop"); w.WriteEndElement(); }
             if (tieStart) { w.WriteStartElement("tied"); w.WriteAttributeString("type", "start"); w.WriteEndElement(); }
+            // Held on past the repeat with nothing to tie to: a laissez-vibrer tie.
+            else if (letRing) { w.WriteStartElement("tied"); w.WriteAttributeString("type", "let-ring"); w.WriteEndElement(); }
             if (tupMark) WriteTupletMark(w, tup!.Value);
             if (trill is { } tr)
             {
