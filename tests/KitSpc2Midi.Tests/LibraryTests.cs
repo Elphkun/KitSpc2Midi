@@ -537,6 +537,43 @@ public class LibraryTests
     }
 
     [Fact]
+    public void LowThumpsArePlayedOnTheDrums()
+    {
+        // Kicks made from a low wave were read as bass notes far under the staff: Super Street
+        // Fighter II's "Blanka" (a kick of three cycles at B0, a tom of three at F#0), Final
+        // Fantasy IV's "Epilogue" (two and a half cycles at C1), Chrono Trigger's "Lavos" (a
+        // bass pluck slowed to an eighth, struck only at F0) and Fatal Fury Special's "Billy
+        // Kane" (a sine swept below hearing). They are drums.
+        foreach (var (archive, track, samples) in new[]
+        {
+            ("ssf2.rsn", "ssf2-07", new[] { 0x00, 0x02 }), ("ff4.rsn", "ff4-44a", new[] { 0x44 }),
+            ("ct.rsn", "ct-205a", new[] { 0x25 }), ("ffus.rsn", "ffus-16", new[] { 0x17 }),
+        })
+        {
+            if (AnalyzeTrack(archive, track) is not { } a) continue;
+            foreach (int i in samples) Assert.True(a.Song.Instruments[i].IsDrum, $"{track} sample {i:X2}: {a.Song.Instruments[i].Reason}");
+            if (track != "ff4-44a") continue;
+            foreach (var p in a.Sheet.Parts.Where(p => !p.IsDrums))
+            {
+                var (lo, hi) = GeneralMidi.Range(p.Program);
+                Assert.DoesNotContain(p.Notes, n => n.Keys.Any(k => k < lo - 2 || k > hi + 2));
+            }
+        }
+    }
+
+    [Fact]
+    public void ALoopOfThreeRoughCyclesSoundsItsFullPeriod()
+    {
+        // Ryuuko no Ken 2's bass on "The Farm" and "Mac's Cafe" loops 1,168 samples. That repeat
+        // is no pitch (it read as A0); inside it the tone half-repeats every sixth (dip 0.25) and
+        // repeats every third (dip 0.15): E2, not E3, where it would climb over the strings' tune.
+        if (AnalyzeTrack("rnk2.rsn", "rnk2-03a") is { } farm)
+            Assert.InRange(farm.Song.Tunings[0x18].BaseKey!.Value, 39.5, 40.5);
+        if (AnalyzeTrack("rnk2.rsn", "rnk2-05") is { } cafe)
+            Assert.InRange(cafe.Song.Tunings[0x14].BaseKey!.Value, 39.5, 40.5);
+    }
+
+    [Fact]
     public void TheFarmLeadsWithItsDeepStrings()
     {
         // Ryuuko no Ken 2, "The Farm": the tune is in low strings (around C2), under a flute that

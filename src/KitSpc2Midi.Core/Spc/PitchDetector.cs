@@ -20,14 +20,23 @@ public static class PitchDetector
         var (lag, dip) = Yin(x);
         if (lag <= 0) return (null, 0);
         // A loop repeats exactly after its own length, so YIN finds a perfect period there even
-        // when the loop holds dozens of cycles of a rough, noisy tone (Fatal Fury Special's brass
-        // rip: 54 cycles of F#6 in a 1,168-sample loop, read as A0). A clear shorter period that
+        // when the loop holds several cycles of a tone that drifts a little from one to the next
+        // (Fatal Fury Special's brass rip: 54 cycles of F#6 in a 1,168-sample loop, read as A0;
+        // its synth basses: 2 to 4 cycles, read two octaves down). A clear shorter period that
         // fits the loop a whole number of times, give or take, is the tone's.
         int loopLen = s.Loops ? s.Pcm.Length - s.LoopStart : 0;
-        if (loopLen >= LongLoop && Math.Abs(lag - loopLen) <= 2
-            && ShorterPeriod(x, (int)Math.Round(lag) - 2) is (double inner, double innerDip)
-            && loopLen / inner >= MinCycles && Math.Abs(loopLen / inner - Math.Round(loopLen / inner)) <= 0.15)
-            (lag, dip) = (inner, innerDip);
+        if (loopLen >= LongLoop && Math.Abs(lag - loopLen) <= 2)
+        {
+            if (ShorterPeriod(x, (int)Math.Round(lag) - 2) is (double inner, double innerDip)
+                && loopLen / inner >= MinCycles - 0.1 && Math.Abs(loopLen / inner - Math.Round(loopLen / inner)) <= CycleSlack)
+                (lag, dip) = (inner, innerDip);
+            // No tone inside it, and it crosses zero again and again: a loop of noise (a rumble,
+            // a cymbal's wash; Super Street Fighter II's "Blanka" drums). That it repeats is no
+            // pitch: it's as clear as the clearest period inside it. (Shifts within a tenth of the
+            // loop still line it up with itself, nearly; Ryuuko no Ken 2's hiss dips at 1193 of 1200.)
+            else if (Crossings(s.Pcm, s.LoopStart) >= NoiseCrossings)
+                dip = Math.Max(dip, Yin(x, Math.Min(Window, x.Length / 2), MinLag, (int)Math.Round(lag * 0.9), 0).Dip);
+        }
         double hz = Rate / lag;
         double key = 69 + 12 * Math.Log2(hz / 440.0);
         return (key, Math.Clamp(1 - dip, 0, 1));
@@ -204,24 +213,51 @@ public static class PitchDetector
 
     /// <summary>A loop this long (samples) may hold many cycles rather than one.</summary>
     private const int LongLoop = 256;
-    /// <summary>Cycles of the shorter period the loop must hold (a one-cycle wave with a strong overtone holds two or four).</summary>
-    private const int MinCycles = 8;
+    /// <summary>Zero crossings in a loop with no tone inside it that make it noise rather than one long cycle.</summary>
+    private const int NoiseCrossings = 32;
+
+    private static int Crossings(short[] pcm, int from)
+    {
+        int n = 0;
+        for (int i = from + 1; i < pcm.Length; i++) if ((pcm[i - 1] < 0) != (pcm[i] < 0)) n++;
+        return n;
+    }
+
+    /// <summary>Cycles of the shorter period the loop must hold.</summary>
+    private const int MinCycles = 2;
+    /// <summary>How far from a whole number of cycles the loop may be.</summary>
+    private const double CycleSlack = 0.15;
     /// <summary>How clear a period inside a loop must be to stand for the loop's tone.</summary>
     private const double InnerThreshold = 0.4;
 
-    /// <summary>The clearest period under <paramref name="below"/> whose dip is under <see cref="InnerThreshold"/>, or null.</summary>
+    /// <summary>
+    /// The first period under <paramref name="below"/> whose dip is under <see cref="InnerThreshold"/>,
+    /// or null; or a whole multiple of it that lines up clearly better. A rough tone can half
+    /// repeat at half its period, and the full one is the pitch (Ryuuko no Ken 2's "The Farm":
+    /// a loop of three cycles dips 0.25 at a sixth and 0.15 at a third).
+    /// </summary>
     private static (double Lag, double Dip)? ShorterPeriod(double[] x, int below)
     {
         int w = Math.Min(Window, x.Length / 2);
-        var (lag, dip) = Yin(x, w, MinLag, Math.Min(below, x.Length - w - 1));
-        return lag > 0 && dip < InnerThreshold ? (lag, dip) : null;
+        int max = Math.Min(below, x.Length - w - 1);
+        var (lag, dip) = Yin(x, w, MinLag, max, InnerThreshold);
+        if (lag <= 0 || dip >= InnerThreshold) return null;
+        // Shifts near the loop's length line it up with itself again, nearly: not a period inside it.
+        var (deep, deepDip) = Yin(x, w, MinLag, Math.Min(max, (int)(below * 0.9)), 0);
+        double ratio = deep / lag;
+        if (deep > 0 && deepDip <= dip - MultipleGain && ratio >= 1.5 && Math.Abs(ratio - Math.Round(ratio)) <= CycleSlack)
+            return (deep, deepDip);
+        return (lag, dip);
     }
+
+    /// <summary>How much deeper a multiple of the first period inside a loop must dip to be the period.</summary>
+    private const double MultipleGain = 0.08;
 
     /// <summary>The best period in samples (with parabolic refinement) and its normalised difference (0 = perfect).</summary>
     private static (double Lag, double Dip) Yin(double[] x) =>
         Yin(x, Math.Min(Window, x.Length / 2), MinLag, Math.Min(MaxLag, x.Length - Math.Min(Window, x.Length / 2) - 1));
 
-    private static (double Lag, double Dip) Yin(double[] x, int w, int minLag, int maxLag)
+    private static (double Lag, double Dip) Yin(double[] x, int w, int minLag, int maxLag, double threshold = Threshold)
     {
         if (maxLag <= minLag) return (0, 1);
         var d = new double[maxLag + 2];
@@ -248,7 +284,7 @@ public static class PitchDetector
         int best = -1;
         for (int tau = minLag; tau <= maxLag; tau++)
         {
-            if (cmnd[tau] < Threshold)
+            if (cmnd[tau] < threshold)
             {
                 while (tau + 1 <= maxLag && cmnd[tau + 1] < cmnd[tau]) tau++;
                 best = tau;

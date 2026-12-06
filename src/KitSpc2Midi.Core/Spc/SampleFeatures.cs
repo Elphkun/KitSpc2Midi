@@ -56,6 +56,30 @@ public sealed class SampleFeatures
     public const double DrumGlide = -1.5;
     /// <summary>A drum tuned to a pitch: a one-shot whose pitch drops as it dies away.</summary>
     public bool TunedDrum => !Loops && PitchGlide is <= DrumGlide;
+    /// <summary>Fewer periods than this in a low one-shot make it a thump, not a note.</summary>
+    public const double ThumpPeriods = 8;
+    /// <summary>
+    /// A low one-shot that holds only a few periods of its pitch: a kick or a low tom. YIN finds a
+    /// period in the two or three swings of a drum head (Super Street Fighter II's "Blanka" kicks
+    /// at A0, Final Fantasy IV's "Epilogue" at C1), but a bass string rings for dozens.
+    /// </summary>
+    /// <summary>
+    /// Or one the song plays below C0 (16 Hz), under hearing: what sounds is the click of the
+    /// attack and the swing of a slow wave, a synth kick (Fatal Fury Special's "Billy Kane"
+    /// sweeps a single sine cycle down there).
+    /// </summary>
+    /// <summary>
+    /// Or a one-shot the song strikes at one or two keys only, all below the lowest string of a
+    /// bass: Chrono Trigger slows a bass pluck to an eighth of its speed for a kick, always at
+    /// the same pitch. A bass line moves.
+    /// </summary>
+    public bool Thump => Pitched && (MedianKey is < SubsonicKey
+        || !Loops && PreLoopPeriods is > 0 and < ThumpPeriods && MedianKey is < 48
+        || !Loops && Keys.Count is > 0 and <= 2 && Keys[^1] < BassFloorKey && NoteSeconds < 0.5);
+    /// <summary>E1, the open low string of a four-string bass.</summary>
+    public const int BassFloorKey = 28;
+    /// <summary>C0: a median key under this is below hearing.</summary>
+    public const int SubsonicKey = 12;
 
     public static Dictionary<int, SampleFeatures> Measure(VoiceLog log, IReadOnlyDictionary<int, double?> baseKeys)
     {

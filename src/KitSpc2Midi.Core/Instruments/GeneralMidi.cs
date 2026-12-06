@@ -43,8 +43,10 @@ public static class GeneralMidi
         >= 8 and <= 15 => (36, 108),
         >= 16 and <= 23 => (24, 108),
         >= 24 and <= 31 => (40, 88),
-        >= 32 and <= 39 => (28, 67),
-        40 => (55, 103), 41 => (48, 91), 42 => (36, 76), 43 => (28, 67), 47 => (40, 55),
+        // Basses as they sound (written an octave higher). SNES bass lines go deep: a five-string
+        // reaches B0, a contrabass with its extension C1, and a synth bass the bottom of the keyboard.
+        >= 32 and <= 37 => (23, 67), 38 or 39 => (21, 72),
+        40 => (55, 103), 41 => (48, 91), 42 => (36, 76), 43 => (24, 67), 47 => (40, 55),
         >= 44 and <= 46 => (23, 103),
         >= 48 and <= 55 => (28, 96),
         56 or 59 => (52, 84), 57 => (40, 77), 58 => (28, 58), 60 => (34, 77),
