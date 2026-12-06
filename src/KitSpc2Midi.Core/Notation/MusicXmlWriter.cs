@@ -139,7 +139,7 @@ public static class MusicXmlWriter
             w.WriteStartElement("creator"); w.WriteAttributeString("type", "composer"); w.WriteString(song.Composer); w.WriteEndElement();
         }
         w.WriteStartElement("encoding");
-        w.WriteElementString("software", "KitsuNeSF2Midi");
+        w.WriteElementString("software", "KitSPC2MIDI");
         w.WriteEndElement();
         w.WriteEndElement();
 
