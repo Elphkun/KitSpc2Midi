@@ -89,14 +89,14 @@ public static class InstrumentGuesser
             Index = s.Index, Hash = s.Hash, Name = GeneralMidi.ProgramName(program), Program = program, Reason = why, Guessed = GeneralMidi.ProgramName(program),
         };
 
-        if (!f.Pitched)
+        if (!f.Pitched || f.Thump)
         {
             int key = DrumKey(f, usedDrumKeys);
             if (reserve) usedDrumKeys.Add(key);
             return new SampleInstrument
             {
                 Index = s.Index, Hash = s.Hash, Name = GeneralMidi.DrumName(key), IsDrum = true, DrumKey = key, Program = 0,
-                Reason = $"no steady pitch; {f.CrossingsPerSecond:F0} crossings/s, {(s.Loops ? "looped" : $"{f.ShotSeconds:F2} s one-shot")}",
+                Reason = (f.Thump ? ThumpReason(f) : "no steady pitch") + $"; {f.CrossingsPerSecond:F0} crossings/s, {(s.Loops ? "looped" : $"{f.ShotSeconds:F2} s one-shot")}",
             };
         }
 
@@ -216,6 +216,11 @@ public static class InstrumentGuesser
         var map = keys.ToDictionary(k => k, k => free[first + Step(k)]);
         return (free[first + Step(Math.Clamp(median, lo, hi))], map);
     }
+
+    private static string ThumpReason(SampleFeatures f) =>
+        f.MedianKey < SampleFeatures.SubsonicKey ? $"played at key {f.MedianKey}, under hearing: a thump"
+        : f.PreLoopPeriods < SampleFeatures.ThumpPeriods ? $"only {f.PreLoopPeriods:F1} periods long, low: a thump"
+        : $"struck at {string.Join(" and ", f.Keys)} only, under a bass's low E: a thump";
 
     /// <summary>A General MIDI drum key for an unpitched sample, kept distinct from keys already used.</summary>
     private static int DrumKey(SampleFeatures f, HashSet<int> used)

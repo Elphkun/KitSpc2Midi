@@ -520,6 +520,80 @@ public class LibraryTests
     }
 
     [Fact]
+    public void TerryBogardsBrassRipStaysInRange()
+    {
+        // Fatal Fury Special, "Terry Bogard": the brass rip up into each stab is a sample whose
+        // 1,168-sample loop holds 54 cycles of a rough F#6. The loop repeats exactly after its
+        // own length, so its pitch was read as A0 and the rips were written five octaves down,
+        // chopped into dozens of blips under the bass staff. The clear period inside the loop is
+        // the tone's.
+        if (AnalyzeTrack("ffus.rsn", "ffus-05") is not { } a) return;
+        Assert.InRange(a.Song.Tunings[0x14].BaseKey!.Value, 89, 91.5);
+        foreach (var p in a.Sheet.Parts.Where(p => !p.IsDrums))
+        {
+            var (lo, hi) = GeneralMidi.Range(p.Program);
+            Assert.DoesNotContain(p.Notes, n => n.Keys.Any(k => k < lo - 2 || k > hi + 2));
+        }
+    }
+
+    [Fact]
+    public void LowThumpsArePlayedOnTheDrums()
+    {
+        // Kicks made from a low wave were read as bass notes far under the staff: Super Street
+        // Fighter II's "Blanka" (a kick of three cycles at B0, a tom of three at F#0), Final
+        // Fantasy IV's "Epilogue" (two and a half cycles at C1), Chrono Trigger's "Lavos" (a
+        // bass pluck slowed to an eighth, struck only at F0) and Fatal Fury Special's "Billy
+        // Kane" (a sine swept below hearing). They are drums.
+        foreach (var (archive, track, samples) in new[]
+        {
+            ("ssf2.rsn", "ssf2-07", new[] { 0x00, 0x02 }), ("ff4.rsn", "ff4-44a", new[] { 0x44 }),
+            ("ct.rsn", "ct-205a", new[] { 0x25 }), ("ffus.rsn", "ffus-16", new[] { 0x17 }),
+        })
+        {
+            if (AnalyzeTrack(archive, track) is not { } a) continue;
+            foreach (int i in samples) Assert.True(a.Song.Instruments[i].IsDrum, $"{track} sample {i:X2}: {a.Song.Instruments[i].Reason}");
+            if (track != "ff4-44a") continue;
+            foreach (var p in a.Sheet.Parts.Where(p => !p.IsDrums))
+            {
+                var (lo, hi) = GeneralMidi.Range(p.Program);
+                Assert.DoesNotContain(p.Notes, n => n.Keys.Any(k => k < lo - 2 || k > hi + 2));
+            }
+        }
+    }
+
+    [Fact]
+    public void DrumsOffTheTunesGridDontHalveTheChocoboTheme()
+    {
+        // Final Fantasy IV's "Chocobo ~ Chocobo": a shuffle at about 145 BPM, its kick on the
+        // triplets. Once the kick played on the drums its hits tipped the step scan to a step
+        // twice as long, 72 BPM straight, fitting worse (96 %). The pitched parts' own grid fits
+        // every note and hit: it is the tempo. Chun-Li's theme in Super Street Fighter II the
+        // same way: 4/4 at 94 in triplets, not 3/4 at 141.
+        if (AnalyzeTrack("ff4.rsn", "ff4-11") is { } chocobo)
+        {
+            Assert.InRange(chocobo.Sheet.Grid.BeatBpm, 140, 150);
+            Assert.True(chocobo.Sheet.Grid.Fit >= 0.99, $"fit {chocobo.Sheet.Grid.Fit:P1}");
+        }
+        if (AnalyzeTrack("ssf2.rsn", "ssf2-37") is { } chun)
+        {
+            Assert.InRange(chun.Sheet.Grid.BeatBpm, 90, 97);
+            Assert.Equal(4, chun.Sheet.Grid.BeatsPerBar);
+        }
+    }
+
+    [Fact]
+    public void ALoopOfThreeRoughCyclesSoundsItsFullPeriod()
+    {
+        // Ryuuko no Ken 2's bass on "The Farm" and "Mac's Cafe" loops 1,168 samples. That repeat
+        // is no pitch (it read as A0); inside it the tone half-repeats every sixth (dip 0.25) and
+        // repeats every third (dip 0.15): E2, not E3, where it would climb over the strings' tune.
+        if (AnalyzeTrack("rnk2.rsn", "rnk2-03a") is { } farm)
+            Assert.InRange(farm.Song.Tunings[0x18].BaseKey!.Value, 39.5, 40.5);
+        if (AnalyzeTrack("rnk2.rsn", "rnk2-05") is { } cafe)
+            Assert.InRange(cafe.Song.Tunings[0x14].BaseKey!.Value, 39.5, 40.5);
+    }
+
+    [Fact]
     public void TheFarmLeadsWithItsDeepStrings()
     {
         // Ryuuko no Ken 2, "The Farm": the tune is in low strings (around C2), under a flute that

@@ -402,7 +402,7 @@ public sealed class BeatGrid
     public BeatGrid WithAlternatives(IReadOnlyList<(double Frames, double Fit)> alternatives) => With(alternatives: alternatives);
 
     /// <summary>A copy with other settings (all the rest kept).</summary>
-    private BeatGrid With(int? unitsPerQuarter = null, int? beatsPerBar = null, int? beatType = null, int? barPhase = null,
+    internal BeatGrid With(int? unitsPerQuarter = null, int? beatsPerBar = null, int? beatType = null, int? barPhase = null,
         double? fit = null, IReadOnlyList<TempoSection>? sections = null, IReadOnlyList<(double Frames, double Fit)>? alternatives = null,
         int? swingSpan = null, double? swingRatio = null, double? swingAnchor = null, double? tolerance = null, int? beatPhase = null) => new()
     {
