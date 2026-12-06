@@ -16,6 +16,12 @@ public static class BeatRealign
     /// <summary>How many beats' worth of evidence a change of beat has to win by.</summary>
     public const double SwitchCost = 6;
 
+    /// <summary>
+    /// How much more weight the best place in the quarter must hold than an even spread
+    /// (1 = every place alike) for the song to have a beat worth keeping.
+    /// </summary>
+    public const double MinBeatFocus = 1.3;
+
     /// <summary>Find where the beat moves and renumber the notes so it stays put. Returns the shifts made.</summary>
     public static List<Shift> Apply(List<QPart> parts, int upq)
     {
@@ -91,6 +97,11 @@ public static class BeatRealign
         }
         if (onsets.Count < 16) return shifts;
         onsets.Sort((a, b) => a.Unit.CompareTo(b.Unit));
+        // There must be a beat to keep: one place in the quarter where the weight lands. In a
+        // shuffle written in sixteenths (Gogo: the beat is three steps, the grid's quarter four)
+        // the onsets fall on every place alike, and "keeping the beat" moves notes at random.
+        double onBeat = Enumerable.Range(0, upq).Max(ph => onsets.Where(o => ((o.Unit - ph) % upq + upq) % upq == 0).Sum(o => o.W));
+        if (onBeat * upq < MinBeatFocus * onsets.Sum(o => o.W)) return shifts;
 
         // Score every beat for each phase, then pick the phase path with the fewest changes (Viterbi).
         int first = onsets[0].Unit / upq, last = onsets[^1].Unit / upq;

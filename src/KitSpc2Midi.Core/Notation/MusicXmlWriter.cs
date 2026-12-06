@@ -386,6 +386,17 @@ public static class MusicXmlWriter
                         lastDynamic = band;
                     }
 
+                    // Words over the part where it changes hands (a melody passing to the brass).
+                    if (st == 0 && isStart && part.Cues.TryGetValue(n.Start, out string? cue))
+                    {
+                        w.WriteStartElement("direction"); w.WriteAttributeString("placement", "above");
+                        w.WriteStartElement("direction-type");
+                        w.WriteStartElement("words"); w.WriteAttributeString("font-style", "italic"); w.WriteString(cue); w.WriteEndElement();
+                        w.WriteEndElement();
+                        if (staffNo != null) w.WriteElementString("staff", staffNo.ToString());
+                        w.WriteEndElement();
+                    }
+
                     if (isStart && o.GraceNotes)
                         for (int gi = 0; gi < n.Grace.Count; gi++)
                         {

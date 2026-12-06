@@ -74,6 +74,14 @@ public sealed record LoopInfo(LoopKind Kind, double StartSeconds, double LengthS
 {
     public static readonly LoopInfo NotFound = new(LoopKind.None, 0, 0, 0);
 
+    /// <summary>
+    /// Where the loop starts as music: the start of the passage the song goes back to. The sound
+    /// repeats from <see cref="StartSeconds"/> on, but when the end of each pass plays what led
+    /// into it the first time, that is the earliest point; the score repeats from here instead
+    /// (Chrono Trigger's "Battle with Magus": from where the flute comes in, not four bars sooner).
+    /// </summary>
+    public double PhraseSeconds { get; init; }
+
     public override string ToString() => Kind switch
     {
         LoopKind.Loops => $"loops: intro {StartSeconds:F1} s, loop {LengthSeconds:F1} s",

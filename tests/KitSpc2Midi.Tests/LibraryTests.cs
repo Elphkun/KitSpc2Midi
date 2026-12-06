@@ -427,4 +427,52 @@ public class LibraryTests
         var raw = a.Song.Voices[0].Notes.Single(n => n.Start > 74.6 && n.Start < 74.8);
         Assert.InRange(raw.End - raw.Start, 0.14, 0.16);
     }
+
+    [Fact]
+    public void MagusRepeatsFromWhereTheFluteComesIn()
+    {
+        // Chrono Trigger, "Battle with Magus": the sound repeats from 10.0 s, because each pass
+        // ends with the intro's last bars, but the passage the song goes back to starts with the
+        // flute at 16.0 s. The repeat sign goes there, on the same bar at every detail level.
+        if (SongTests.Find("ct.rsn") is not string path) return;
+        var spc = SpcSources.Pick(SpcSources.Expand(path), "ct-224").Load();
+        var bars = new List<int>();
+        foreach (var level in new[] { DetailLevel.Readable, DetailLevel.Balanced, DetailLevel.Detailed })
+        {
+            var settings = new ExportSettings();
+            settings.ApplyDetail(level);
+            var a = SpcSongExporter.Analyze(spc, settings);
+            Assert.InRange(a.Loop.StartSeconds, 9.8, 10.2);
+            Assert.InRange(a.Loop.PhraseSeconds, 15.8, 16.2);
+            var q = a.Sheet;
+            int start = Assert.IsType<int>(q.RepeatStartUnit);
+            // The flute's first note is in the repeat's first bar.
+            var flute = q.Parts.First(p => p.IsMelody).Notes.Min(n => n.Start);
+            Assert.Equal(q.BarNumber(start), q.BarNumber(flute));
+            bars.Add(q.BarNumber(start));
+        }
+        Assert.Single(bars.Distinct());
+    }
+
+    [Fact]
+    public void GogoLoopsFromItsFirstNotesAndPassesTheTuneAround()
+    {
+        // Final Fantasy VI, "Gogo": a shuffle (beats of three sixteenths). Keeping the beat by the
+        // grid's quarter moved every note after the loop point a sixteenth, so the loop's first
+        // chord sat before the repeat sign. The tune passes between the strings, the flute and
+        // the brass, and the melody follows it.
+        if (AnalyzeTrack("ff6.rsn", "ff6-308") is not { } a) return;
+        double tag = a.File.PlaySeconds;
+        Assert.InRange(a.Loop.LengthSeconds, (tag - a.Loop.StartSeconds) / 2 - 0.3, (tag - a.Loop.StartSeconds) / 2 + 0.3);
+        var q = a.Sheet;
+        int start = Assert.IsType<int>(q.RepeatStartUnit);
+        Assert.Equal(q.UnitAt(a.Loop.StartSeconds), start);
+        Assert.Empty(q.Shifts);
+        var melody = q.Parts.First(p => p.IsMelody);
+        Assert.Equal("Flute", melody.SourceName);
+        Assert.Contains("Brass Section", melody.Cues.Values);
+        Assert.Contains("Flute", melody.Cues.Values);
+        // The strings open the loop with the tune: the melody has it, the strings part doesn't.
+        Assert.Contains(melody.Notes, n => n.Start == start);
+    }
 }
