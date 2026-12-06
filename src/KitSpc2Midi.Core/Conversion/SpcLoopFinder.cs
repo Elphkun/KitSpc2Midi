@@ -68,6 +68,22 @@ public static class SpcLoopFinder
                     || TagMiss(timed, tagSeconds) < Math.Min(TagMiss(found, tagSeconds) / 2, TagMiss(found, tagSeconds) - 1)))
                 found = timed;
         }
+        // A drum track that loops at a length of its own (Mega Man X's "Get a Weapon": the hi-hat
+        // pattern is a few beats longer than the tune's) only lines up with the rest after many
+        // passes, so the whole song repeats only after minutes. When the tag says the song is much
+        // shorter, the tune's own loop, found without the drums, stands if it fits the tag.
+        if (found.Kind == LoopKind.Loops && unpitched.Count > 0 && tagSeconds > 0
+            && found.StartSeconds + 2 * found.LengthSeconds > DrumPhaseTagRatio * tagSeconds)
+        {
+            var tonal = events.Where(e => !unpitched.Contains(e.Sample)).ToList();
+            if (tonal.Count >= 8 && tonal.Count * 2 >= events.Count)
+            {
+                var tune = Search(log, tonal);
+                if (tune.Kind == LoopKind.Loops && tune.LengthSeconds < found.LengthSeconds / 2
+                    && TagMiss(tune, tagSeconds) <= Math.Max(DrumPhaseTagSlack, tagSeconds * 0.1))
+                    found = tune;
+            }
+        }
         if (found.Kind != LoopKind.None) return WithPhrase(found, log);
         // Some drivers key a sound on at a random pitch every time (Battle Cars' engine noise),
         // so it never meets its twin and no pass repeats. Only if nothing was found: match those
@@ -114,6 +130,11 @@ public static class SpcLoopFinder
     /// <summary>How far the intro and two passes fall from the tagged length (seconds); infinite without a tag.</summary>
     private static double TagMiss(LoopInfo loop, double tagSeconds) =>
         tagSeconds > 0 ? Math.Abs(loop.StartSeconds + 2 * loop.LengthSeconds - tagSeconds) : double.PositiveInfinity;
+
+    /// <summary>A loop whose intro and two passes run this many times past the tag is checked for drums looping on their own.</summary>
+    private const double DrumPhaseTagRatio = 2;
+    /// <summary>How close (seconds) the tune's loop must bring the intro and two passes to the tag.</summary>
+    private const double DrumPhaseTagSlack = 3;
 
     private const int WildKey = int.MinValue;
     /// <summary>Under this pitch clarity a sample is noise: its rate isn't a note.</summary>

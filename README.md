@@ -108,6 +108,23 @@ SPC does, and so do `.rar`, `.zip` and `.7z` archives of SPCs; folders are searc
 number from 1, or a name such as `smt-17`). `info` on an archive with no `--track` prints its
 `info.txt` and lists the songs.
 
+## Known limits
+
+- **Voices that loop at different lengths.** When the parts of a song loop independently, the
+  whole song only repeats once they line up again, so the loop can be much longer than the tag
+  (Chrono Trigger's "Lavos Stirs": 66 s). A drum track alone drifting against the tune is handled:
+  the tune's own loop is used when the tag agrees (Mega Man X's "Get a Weapon").
+- **Songs that need the main CPU.** Some drivers wait for the game to send them commands.
+  A stand-in answers the common cases (Clay Fighter's fight themes now play), but a song that
+  needs the game to feed it notes or data can still come out incomplete.
+- **Changing tempo.** The beat grid fits one tempo per section; rubato or gradual tempo changes
+  fit it less well.
+- **Instruments.** Some sample shapes are ambiguous (brass vs strings, guitar): pick those by
+  hand per game (`spc2midi pick`, or the app's instrument list).
+- **Range.** A few notes per song can still fall outside the chosen instrument's range.
+- **Files without music.** Some SPC files hold only a sound effect or the tail of one
+  (Final Fantasy 6's "Grand Finale (part 1)" is a fading noise sound): there is nothing to write.
+
 ## Building
 
 You need the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0). Open
