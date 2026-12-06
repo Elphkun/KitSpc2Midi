@@ -535,4 +535,20 @@ public class LibraryTests
             Assert.DoesNotContain(p.Notes, n => n.Keys.Any(k => k < lo - 2 || k > hi + 2));
         }
     }
+
+    [Fact]
+    public void TheFarmLeadsWithItsDeepStrings()
+    {
+        // Ryuuko no Ken 2, "The Farm": the tune is in low strings (around C2), under a flute that
+        // plays a phrase now and then. A line that low counted for a third of a high one, so the
+        // flute led. The strings sing far better than anything above them: they are the tune.
+        // Their copy on a second voice, trailing by a drifting 30-120 ms, is left out.
+        if (AnalyzeTrack("rnk2.rsn", "rnk2-03a") is not { } a) return;
+        var q = a.Sheet;
+        var melody = q.Parts.First(p => p.IsMelody);
+        Assert.StartsWith("String Ensemble", melody.SourceName);
+        Assert.True(melody.Notes.SelectMany(x => x.Keys).Average() < 52);
+        Assert.DoesNotContain(q.Parts, p => p.Name.StartsWith("String Ensemble"));
+        Assert.Contains(q.Parts, p => p.Name.StartsWith("Flute"));
+    }
 }

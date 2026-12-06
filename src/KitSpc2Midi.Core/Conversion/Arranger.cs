@@ -43,6 +43,8 @@ public static class Arranger
     private const double TogetherSeconds = 0.012;
     /// <summary>How far an echoed note may sit from where the delay puts it.</summary>
     private const double EchoJitterSeconds = 0.025;
+    /// <summary>How far a part split from a voice may trail another, note for note, and still be its double.</summary>
+    private const double TrailSeconds = 0.25;
 
     public static (SongNotes Notes, ArrangeReport Report) Arrange(SpcSong song, SongNotes notes, ArrangeOptions o)
     {
@@ -84,7 +86,26 @@ public static class Arranger
         }
         // After the doubles and echoes are out: which voices sound is the sound's business, how
         // the score lays them out the score's.
-        if (o.SplitInstruments) voices = SplitInstruments(song, voices, report);
+        if (o.SplitInstruments)
+        {
+            voices = SplitInstruments(song, voices, report);
+            // Two voices can differ only in one instrument (The Farm's voices 5 and 6: the low
+            // strings and their echo, under two different flute lines): split apart, the pieces
+            // that copy another part of the same instrument go.
+            foreach (var v in voices.Where(v => voices.Count(w => w.Voice == v.Voice) > 1).OrderBy(v => v.Notes.Count).ToList())
+            {
+                string? why = null;
+                foreach (var k in voices.Where(k => k != v && k.Voice != v.Voice && k.Program == v.Program && k.Notes.Count >= v.Notes.Count))
+                {
+                    // Its notes may trail a moment behind (The Farm's second strings, by 30-120 ms).
+                    if (o.DropDoubles && (Copies(v.Notes, k.Notes, 0, octaveOk: true) >= 0.9 || Trails(v.Notes, k.Notes) >= 0.9)) { why = $"{v.Name} doubles {k.Name}"; break; }
+                    if (o.DropEchoes && EchoDelay(v.Notes, k.Notes) is double d) { why = $"{v.Name} echoes {k.Name} {d * 1000:F0} ms later"; break; }
+                }
+                if (why == null) continue;
+                report.Dropped.Add(why);
+                voices.Remove(v);
+            }
+        }
 
         var parts = new List<TonalChannel>();
         if (o.MergeChords)
@@ -216,6 +237,24 @@ public static class Arranger
             }
         }
         return hit / (double)a.Count;
+    }
+
+    /// <summary>
+    /// Share of <paramref name="a"/>'s notes that pair off, in order, with notes of
+    /// <paramref name="b"/> on the same key (or an octave off) at most <see cref="TrailSeconds"/>
+    /// apart: the same line, one of them lagging by a drifting moment.
+    /// </summary>
+    private static double Trails(List<ExtractedNote> a, List<ExtractedNote> b)
+    {
+        if (a.Count == 0 || b.Count == 0) return 0;
+        int hit = 0, j = 0;
+        foreach (var n in a)
+        {
+            while (j < b.Count && b[j].Start < n.Start - TrailSeconds) j++;
+            for (int k = j; k < b.Count && b[k].Start <= n.Start + TrailSeconds; k++)
+                if ((n.Key - b[k].Key) % 12 == 0) { hit++; j = k + 1; break; }
+        }
+        return hit / (double)Math.Max(a.Count, b.Count);
     }
 
     /// <summary>The delay if <paramref name="a"/> is <paramref name="b"/> played again a fixed moment later (an echo).</summary>
