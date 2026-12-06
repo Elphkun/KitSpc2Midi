@@ -8,7 +8,7 @@ using KitSpc2Midi.Core.Spc;
 internal static class SongReport
 {
     internal sealed record Row(string Source, string Track, string Title, string Loop, double Intro, double LoopLength,
-        double Bpm, string Meter, double Fit, int Voices, int Notes, int DrumHits, string Instruments, string Error, double Seconds, int TagSeconds = 0, int Tempos = 1, string Melody = "", int OutOfRange = 0)
+        double Bpm, string Meter, double Fit, int Voices, int Notes, int DrumHits, string Instruments, string Error, double Seconds, int TagSeconds = 0, int Tempos = 1, string Melody = "", int OutOfRange = 0, int RepeatTies = 0, string Countermelody = "")
     {
         public bool LoopFound => Loop is "loops" or "ends";
 
@@ -26,11 +26,11 @@ internal static class SongReport
         public string Csv() => string.Join(",", new[]
         {
             Q(Source), Q(Track), Q(Title), Loop, F(Intro), F(LoopLength), F(Bpm), Meter, F(Fit), Voices.ToString(), Notes.ToString(),
-            DrumHits.ToString(), Q(Instruments), Q(Error), F(Seconds), TagSeconds.ToString(), Tempos.ToString(), Q(Melody), OutOfRange.ToString(),
+            DrumHits.ToString(), Q(Instruments), Q(Error), F(Seconds), TagSeconds.ToString(), Tempos.ToString(), Q(Melody), OutOfRange.ToString(), RepeatTies.ToString(), Q(Countermelody),
         });
     }
 
-    public const string CsvHeader = "source,track,title,loop,intro_s,loop_s,bpm,meter,grid_fit,voices,notes,drum_hits,instruments,error,run_s,tag_s,tempos,melody,out_of_range";
+    public const string CsvHeader = "source,track,title,loop,intro_s,loop_s,bpm,meter,grid_fit,voices,notes,drum_hits,instruments,error,run_s,tag_s,tempos,melody,out_of_range,repeat_ties,countermelody";
 
     public static string Header() =>
         $"{"Track",-22} {"Title",-28} {"Loop",-22} {"Tag",5} {"BPM",6} {"Meter",-5} {"Fit",5} {"Vo",3} {"Notes",6} {"Drums",6}  Instruments (voice:program)";
@@ -63,7 +63,10 @@ internal static class SongReport
                 g.BeatBpm, g.Meter, g.Fit, voices.Count, notes, hits, string.Join("; ", voices), "", sw.Elapsed.TotalSeconds, spc.PlaySeconds, Math.Max(1, g.Sections.Count),
                 a.Sheet.Parts.FirstOrDefault(p => p.IsMelody) is { } m ? $"{m.SourceName} ({m.Program})" : "",
                 // Written notes the part's instrument couldn't play (a key read octaves off, say).
-                a.Sheet.Parts.Where(p => !p.IsDrums).Sum(p => { var (lo, hi) = GeneralMidi.Range(p.Program); return p.Notes.Sum(n => n.Keys.Count(k => k < lo - 2 || k > hi + 2)); }));
+                a.Sheet.Parts.Where(p => !p.IsDrums).Sum(p => { var (lo, hi) = GeneralMidi.Range(p.Program); return p.Notes.Sum(n => n.Keys.Count(k => k < lo - 2 || k > hi + 2)); }),
+                // Keys held over the end-repeat bar line, tied into the loop or left ringing.
+                a.Sheet.Parts.Sum(p => p.Notes.Sum(n => n.TieOut.Count + n.LetRing.Count)),
+                a.Sheet.Parts.FirstOrDefault(p => p.IsCountermelody) is { } c ? $"{c.SourceName} ({c.Program})" : "");
         }
         catch (Exception e)
         {
@@ -81,6 +84,7 @@ internal static class SongReport
             $"{ok.Count(r => r.Fit >= 0.5)} grid fit >= 50%, {ok.Count(r => r.Fit >= 0.8)} >= 80%, {rows.Count - ok.Count} exceptions",
             $"No loop: {string.Join(", ", ok.Where(r => !r.LoopFound).Select(r => r.Track))}",
             $"Lowest fit: {string.Join(", ", worst)}",
+            $"Ties into the repeat: {ok.Sum(r => r.RepeatTies)} in {ok.Count(r => r.RepeatTies > 0)} songs; countermelody in {ok.Count(r => r.Countermelody.Length > 0)}",
             $"Most notes out of range: {string.Join(", ", ok.Where(r => r.OutOfRange > 0).OrderByDescending(r => r.OutOfRange).Take(10).Select(r => $"{r.Track} {r.OutOfRange}"))}",
         });
     }

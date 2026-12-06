@@ -297,7 +297,7 @@ public class LibraryTests
             Assert.Single(a.Sheet.Parts, p => p.IsMelody);
             static int Usual(QPart p) => p.Notes.Select(n => n.Volume).OrderBy(v => v).ElementAt((int)(0.9 * (p.Notes.Count - 1)));
             Assert.Equal(MelodyFinder.MelodyLevel, Usual(melody));
-            foreach (var p in a.Sheet.Parts.Where(p => !p.IsDrums && !p.IsMelody && p.Notes.Count > 0))
+            foreach (var p in a.Sheet.Parts.Where(p => !p.IsDrums && !p.IsMelody && !p.IsCountermelody && p.Notes.Count > 0))
                 Assert.True(Usual(p) <= MelodyFinder.AccompanimentLevel, $"{track} {p.Name}");
         }
     }

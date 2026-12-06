@@ -10,6 +10,8 @@ public sealed class SongChoice
 {
     /// <summary>The part that carries the tune, by the arranger's name ("String Ensemble 1 2"); null lets the converter find it.</summary>
     public string? Melody { get; set; }
+    /// <summary>The countermelody part, by the arranger's name; empty for none, null lets the converter find it.</summary>
+    public string? Countermelody { get; set; }
 }
 
 /// <summary>
@@ -113,13 +115,21 @@ public sealed class GameChoices
     }
 
     /// <summary>Set or clear a song's melody part.</summary>
-    public void SetMelody(string song, string? part)
+    public void SetMelody(string song, string? part) => SetSong(song, c => c.Melody = part);
+
+    /// <summary>Set or clear a song's countermelody part ("" for none, null to let it be found).</summary>
+    public void SetCountermelody(string song, string? part) => SetSong(song, c => c.Countermelody = part);
+
+    private void SetSong(string song, Action<SongChoice> change)
     {
-        if (part == null) Songs.Remove(song);
-        else Songs[song] = new SongChoice { Melody = part };
+        var c = Songs.GetValueOrDefault(song) ?? new SongChoice();
+        change(c);
+        if (c.Melody == null && c.Countermelody == null) Songs.Remove(song);
+        else Songs[song] = c;
     }
 
     public string? MelodyOf(string song) => Songs.GetValueOrDefault(song)?.Melody;
+    public string? CountermelodyOf(string song) => Songs.GetValueOrDefault(song)?.Countermelody;
 
     /// <summary>
     /// Settings for one song of this game: its samples' picks over the shared library, and its
@@ -130,6 +140,7 @@ public sealed class GameChoices
         var copy = s.Clone();
         copy.Midi = s.Midi.WithLibrary(Over(s.Midi.Library));
         copy.MelodyPart = MelodyOf(song) ?? s.MelodyPart;
+        copy.CountermelodyPart = CountermelodyOf(song) ?? s.CountermelodyPart;
         return copy;
     }
 
