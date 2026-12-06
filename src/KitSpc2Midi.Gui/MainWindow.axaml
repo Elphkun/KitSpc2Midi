@@ -169,8 +169,14 @@
     </ScrollViewer>
 
     <!-- Voices, parts and preview -->
-    <Grid RowDefinitions="Auto,*">
-      <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto">
+    <!-- Drag the bar between the lists and the preview to share the height. -->
+    <Grid Name="CenterGrid">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="330" MinHeight="60" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" MinHeight="140" />
+      </Grid.RowDefinitions>
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,0,12,0">
       <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,6">
         <TextBlock Text="Voices" Classes="h" Margin="0" VerticalAlignment="Center" />
@@ -231,7 +237,9 @@
       </ItemsControl>
       </Grid>
       </ScrollViewer>
-      <DockPanel Grid.Row="1" Margin="0,10,0,0">
+      <GridSplitter Grid.Row="1" ResizeDirection="Rows" Height="6" Margin="0,3" Background="#66808080"
+                    HorizontalAlignment="Stretch" ToolTip.Tip="Drag to give the preview more or less room" />
+      <DockPanel Grid.Row="2" Margin="0,4,0,0">
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
           <Grid ColumnDefinitions="*,Auto">
             <TextBlock Text="Preview" Classes="h" Margin="0" />
