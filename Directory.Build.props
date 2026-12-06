@@ -3,9 +3,9 @@
        Properties > Details tab in Windows Explorer. A release build takes its version
        from the tag (v0.2.0 -> 0.2.0); keeping Version here in step is still tidy. -->
   <PropertyGroup>
-    <Version>0.1.0</Version>
-    <AssemblyVersion>0.1.0.0</AssemblyVersion>
-    <FileVersion>0.1.0.0</FileVersion>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
     <Product>KitSPC2MIDI</Product>
     <Authors>Reiji Kitsuoka</Authors>
     <Company>Reiji Kitsuoka</Company>
