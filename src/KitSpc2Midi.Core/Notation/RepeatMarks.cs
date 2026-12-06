@@ -29,9 +29,9 @@ public static class RepeatMarks
         if (loopUnits <= 0) return;
 
         // The music repeats from startU on, so any stretch of loopUnits after it is one pass.
-        // Start that stretch on the next bar line so it can sit between repeat signs.
-        int bar = g.BarStartAtOrBefore(startU);
-        int s = bar == startU ? startU : bar + upb;
+        // Start it on the bar line nearest where the passage the song goes back to begins (no
+        // earlier than startU), so it sits between repeat signs where a player would put them.
+        int s = RepeatBar(q, loop, startU);
         int barsInLoop = (int)Math.Round(loopUnits / (double)upb);
         if (barsInLoop >= 1 && Math.Abs(barsInLoop * upb - loopUnits) <= g.StraightStep)
         {
@@ -60,6 +60,20 @@ public static class RepeatMarks
         int beat = (startU - g.BarStartAtOrBefore(startU)) / g.UnitsPerBeat + 1;
         q.EndText = beat == 1 ? $"Loops back to bar {barNo}" : $"Loops back to bar {barNo}, beat {beat}";
         Cut(q, q.EndUnit.Value);
+    }
+
+    /// <summary>
+    /// The bar line the repeat starts on: the one nearest the start of the loop's passage
+    /// (<see cref="LoopInfo.PhraseSeconds"/>), but not before <paramref name="startU"/>, where the
+    /// sound starts repeating.
+    /// </summary>
+    private static int RepeatBar(QSong q, LoopInfo loop, int startU)
+    {
+        var g = q.Grid;
+        int phraseU = Math.Max(startU, loop.PhraseSeconds > loop.StartSeconds ? q.UnitAt(loop.PhraseSeconds) : startU);
+        int before = g.BarStartAtOrBefore(phraseU), after = before == phraseU ? before : before + g.UnitsPerBar;
+        if (before == phraseU) return phraseU;
+        return before >= startU && phraseU - before <= after - phraseU ? before : after;
     }
 
     /// <summary>

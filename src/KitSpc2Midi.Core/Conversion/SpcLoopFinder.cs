@@ -47,7 +47,7 @@ public static class SpcLoopFinder
         if (events.Count < 8) return LoopInfo.NotFound;
 
         var found = Search(log, events);
-        if (found.Kind != LoopKind.None) return found;
+        if (found.Kind != LoopKind.None) return WithPhrase(found, log);
         // Some drivers key a sound on at a random pitch every time (Battle Cars' engine noise),
         // so it never meets its twin and no pass repeats. Only if nothing was found: match those
         // sounds by their timing alone, and ask for more of the song to repeat.
@@ -57,7 +57,37 @@ public static class SpcLoopFinder
         var looseFound = Search(log, loose, passes: LoosePasses);
         // A loop that only starts near the end of the log is a stray pattern after the song
         // (Doom's "Nobody Told Me About id"), not the song's loop.
-        return looseFound.Kind == LoopKind.Loops && looseFound.StartSeconds > log.Ticks * VoiceLog.TickSeconds / 2 ? found : looseFound;
+        return looseFound.Kind == LoopKind.Loops && looseFound.StartSeconds > log.Ticks * VoiceLog.TickSeconds / 2 ? found : WithPhrase(looseFound, log);
+    }
+
+    /// <summary>Share of a pass within which a voice coming in marks where the loop starts as music.</summary>
+    private const double PhraseWindow = 0.25;
+
+    /// <summary>
+    /// Where the loop starts as music. The search finds the earliest point the sound repeats
+    /// from, which is often inside the intro's last phrase: each pass ends with what led into the
+    /// loop the first time. A loop point where a voice plays for the first time is a section
+    /// starting (Gogo: the strings and brass come in with the loop); one where only the intro's
+    /// voices go on is not, and the passage the song goes back to starts where the next voice
+    /// first comes in, if one does early in the pass (Magus: the flute, 6 s on).
+    /// </summary>
+    private static LoopInfo WithPhrase(LoopInfo loop, VoiceLog log)
+    {
+        if (loop.Kind != LoopKind.Loops) return loop;
+        int start = (int)Math.Round(loop.StartSeconds / VoiceLog.TickSeconds);
+        int window = (int)(loop.LengthSeconds * PhraseWindow / VoiceLog.TickSeconds);
+        var firsts = Enumerable.Range(0, 8).Where(v => log.KeyOns[v].Count > 0).Select(v => log.KeyOns[v][0].Tick).ToList();
+        double phrase = loop.StartSeconds;
+        if (!firsts.Any(t => Math.Abs(t - start) <= TimingSlack))
+        {
+            // What plays from the loop point to there is the intro's lead-in, heard again at the
+            // end of each pass, so it can't be longer than the intro: a song that loops from its
+            // first second (Syoh) has no lead-in, however late a voice comes in.
+            window = Math.Min(window, start);
+            var next = firsts.Where(t => t > start + TimingSlack && t < start + window).DefaultIfEmpty(-1).Min();
+            if (next > 0) phrase = next * VoiceLog.TickSeconds;
+        }
+        return loop with { PhraseSeconds = phrase };
     }
 
     private const int WildKey = int.MinValue;

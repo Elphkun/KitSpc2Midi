@@ -47,6 +47,8 @@ public sealed class QPart
     /// <summary>Staff layout; Auto picks from the range when the score is written.</summary>
     public StaffMode Staff { get; set; } = StaffMode.Auto;
     public List<QNote> Notes { get; } = new();
+    /// <summary>Words written over the part at a unit, e.g. the instrument a melody passes to ("Brass").</summary>
+    public SortedDictionary<int, string> Cues { get; } = new();
 }
 
 public sealed class QSong

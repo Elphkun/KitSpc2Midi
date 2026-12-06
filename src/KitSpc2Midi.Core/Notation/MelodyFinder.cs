@@ -119,10 +119,12 @@ public static class MelodyFinder
     /// </summary>
     public static QPart? Apply(QSong q, string? chosen = null)
     {
+        var ranked = chosen == null ? Rank(q) : null;
         QPart? melody = chosen != null
             ? q.Parts.FirstOrDefault(p => !p.IsDrums && string.Equals(p.Name, chosen, StringComparison.OrdinalIgnoreCase))
-            : Find(q);
+            : ranked!.Count > 0 && ranked[0].Score >= MinScore ? ranked[0].Part : null;
         if (melody == null) return null;
+        if (ranked != null) HandOff(q, melody, ranked);
         melody.SourceName = melody.Name;
         melody.Name = MelodyName;
         melody.IsMelody = true;
@@ -133,6 +135,111 @@ public static class MelodyFinder
             Scale(p, p == melody ? MelodyLevel : AccompanimentLevel);
         return melody;
     }
+
+    /// <summary>A part must score this share of the melody's to take the tune over while it rests.</summary>
+    public const double HandOffShare = 0.6;
+    /// <summary>
+    /// Bars the melody must rest for another part to take the tune. One: Gogo's brass answers
+    /// the flute for a bar at a time.
+    /// </summary>
+    private const int HandOffBars = 1;
+    /// <summary>Of a rest it fills, the share a part must play through to take the tune over.</summary>
+    private const double HandOffCover = 0.5;
+
+    /// <summary>
+    /// A tune that passes between parts (Gogo: one phrase on strings, the answer on the flute)
+    /// is one melody. Where the melody part rests for a bar or more between its phrases, the
+    /// part that sings there (one that ranks close to it, plays through the rest, and isn't
+    /// below it by more than an octave) lends the melody its notes, with the instrument's name
+    /// written where it takes over and where the melody's own instrument comes back.
+    /// </summary>
+    private static void HandOff(QSong q, QPart melody, List<Candidate> ranked)
+    {
+        var notes = melody.Notes.Where(n => n.Keys.Count > 0).OrderBy(n => n.Start).ToList();
+        if (notes.Count < 2) return;
+        int upb = q.Grid.UnitsPerBar;
+        double top = ranked[0].Score;
+        int median = Median(melody);
+        var others = ranked.Where(c => c.Part != melody && !c.Part.IsDrums && c.Score >= HandOffShare * top && Median(c.Part) >= median - 12)
+            .Select(c => c.Part).ToList();
+        if (others.Count == 0) return;
+        var borrowed = new List<(QPart From, QNote Note)>();
+        // The rests between the melody's phrases; in a loop, also from the repeat sign to its
+        // first phrase and from its last to the end of the pass (Gogo's loop opens on the strings).
+        var gaps = new List<(int From, int To)>();
+        for (int i = 0; i + 1 < notes.Count; i++) gaps.Add((notes[i].End, notes[i + 1].Start));
+        if (q.RepeatStartUnit is int rs && q.RepeatEndUnit is int re)
+        {
+            var inLoop = notes.Where(n => n.Start >= rs && n.Start < re).ToList();
+            if (inLoop.Count > 0)
+            {
+                gaps.Add((rs, inLoop[0].Start));
+                gaps.Add((inLoop[^1].End, re));
+            }
+        }
+        var score = ranked.ToDictionary(c => c.Part, c => c.Score);
+        foreach (var (from, to) in gaps.Distinct())
+        {
+            if (to - from < HandOffBars * upb) continue;
+            // The part that sings there: plays through most of the rest, by steps and small skips
+            // rather than an accompaniment's leaps and repeated notes.
+            QPart? best = null;
+            double bestValue = 0;
+            foreach (var p in others)
+            {
+                var inside = p.Notes.Where(n => n.Start >= from && n.Start < to && n.Keys.Count > 0).ToList();
+                if (inside.Count < 4) continue;
+                // Plays through the rest: from its first note to the end of its last (short,
+                // detached notes count; a held accompaniment doesn't win by its length).
+                double cover = (Math.Min(inside.Max(n => n.End), to) - inside[0].Start) / (double)(to - from);
+                if (cover < HandOffCover) continue;
+                double value = score[p] * Contour(inside);
+                if (value > bestValue) { best = p; bestValue = value; }
+            }
+            if (best == null) continue;
+            foreach (var n in best.Notes.Where(n => n.Start >= from && n.Start < to && n.Keys.Count > 0).ToList())
+                borrowed.Add((best, n));
+        }
+        if (borrowed.Count == 0) return;
+        string own = Instrument(melody);
+        foreach (var group in borrowed.GroupBy(b => b.From))
+            foreach (var (_, n) in group) group.Key.Notes.Remove(n);
+        // Each stretch borrowed names its instrument; the melody's own name comes back after it.
+        QPart? lender = null;
+        foreach (var (from, n) in borrowed.OrderBy(b => b.Note.Start))
+        {
+            // Named where the instrument changes (a second flute taking over from the first isn't).
+            if (from != lender && Instrument(from) != own) melody.Cues[n.Start] = Instrument(from);
+            bool named = Instrument(from) != own;
+            lender = from;
+            melody.Notes.Add(n);
+            var next = notes.FirstOrDefault(m => m.Start >= n.End) ?? notes.FirstOrDefault(m => m.Start > n.Start);
+            if (next != null && !borrowed.Any(b => b.Note.Start > n.Start && b.Note.Start < next.Start))
+            {
+                if (named) melody.Cues[next.Start] = own;
+                lender = null;
+                if (n.End > next.Start) n.Length = Math.Max(1, next.Start - n.Start);
+            }
+        }
+        melody.Notes.Sort((a, b) => a.Start.CompareTo(b.Start));
+    }
+
+    /// <summary>How much a run of notes moves like a tune (the contour factor of <see cref="Rank"/>).</summary>
+    private static double Contour(List<QNote> notes)
+    {
+        int steps = 0, skips = 0, repeats = 0, leaps = 0;
+        for (int i = 1; i < notes.Count; i++)
+        {
+            int d = Math.Abs(notes[i].Keys.Max() - notes[i - 1].Keys.Max());
+            if (d == 0) repeats++; else if (d <= 2) steps++; else if (d <= 4) skips++; else leaps++;
+        }
+        double m = Math.Max(1, notes.Count - 1);
+        return Math.Clamp(0.25 + steps / m + 0.6 * skips / m - 0.6 * repeats / m - 0.5 * Math.Max(0, leaps / m - 0.25), 0.05, 1.2);
+    }
+
+    /// <summary>A part's instrument for a cue: "Flute", "Brass Section".</summary>
+    private static string Instrument(QPart p) =>
+        p.IsDrums ? "Drums" : KitSpc2Midi.Core.Instruments.GeneralMidi.ProgramName(SoloProgram(p));
 
     /// <summary>
     /// A melody-friendly program. A pad or a string section is slow to speak and sits back in the
