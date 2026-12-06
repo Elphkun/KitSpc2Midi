@@ -509,5 +509,13 @@ public class LibraryTests
         Assert.InRange(q.Grid.Sections[0].UnitSeconds * q.Grid.UnitsPerQuarter, 60 / 105.0, 60 / 101.0);
         Assert.Contains(q.Grid.Sections, s => Math.Abs(60 / (s.UnitSeconds * q.Grid.UnitsPerQuarter) - 150) < 1);
         Assert.DoesNotContain(q.Grid.Sections, s => 60 / (s.UnitSeconds * q.Grid.UnitsPerQuarter) > 160);
+        // It loops: the pedal hi-hat is keyed on at another pitch in the second pass, so the
+        // drums with no pitch of their own are matched by timing. The intro and two passes fill
+        // the tag, and the score stops at the repeat sign instead of writing the pass out again.
+        Assert.Equal(LoopKind.Loops, a.Loop.Kind);
+        Assert.InRange(a.Loop.StartSeconds + 2 * a.Loop.LengthSeconds, a.File.PlaySeconds - 1.5, a.File.PlaySeconds + 1.5);
+        int end = Assert.IsType<int>(q.RepeatEndUnit);
+        Assert.True(q.SecondsAt(end) < a.File.PlaySeconds * 0.6);
+        Assert.All(q.Parts, p => Assert.All(p.Notes, n => Assert.True(n.Start < end)));
     }
 }
