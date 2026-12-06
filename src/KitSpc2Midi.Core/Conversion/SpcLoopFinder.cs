@@ -30,7 +30,12 @@ public static class SpcLoopFinder
 
     private readonly record struct Event(int Tick, int Sample, int Key);
 
-    public static LoopInfo Find(VoiceLog log)
+    /// <summary>
+    /// The loop of the song in <paramref name="log"/>. <paramref name="tagSeconds"/>, the length
+    /// the file's tag gives (usually the intro and two passes; 0 if none), settles which of two
+    /// readings to trust when they disagree.
+    /// </summary>
+    public static LoopInfo Find(VoiceLog log, double tagSeconds = 0)
     {
         // A song that stops: every voice silent for a few seconds after the last sound. Checked
         // before anything else, so short jingles with only a handful of key-ons are found too.
@@ -47,6 +52,22 @@ public static class SpcLoopFinder
         if (events.Count < 8) return LoopInfo.NotFound;
 
         var found = Search(log, events);
+        // A sound with no pitch of its own (a hi-hat, a snare) is the same sound at any rate, and
+        // some drivers vary it from pass to pass (DK Island Swing's pedal hi-hat): matched by its
+        // timing alone, the song repeats from clearly earlier, or at all. But the pitch a drum is
+        // played at can be all that tells two halves of a pass apart (Ryuuko no Ken's short
+        // loops): a shorter pass this way stands only if the tag agrees with it clearly better.
+        var unpitched = log.Samples.All.Where(s => s.BaseKey == null || s.Clarity < UnpitchedClarity).Select(s => s.Index).ToHashSet();
+        if (unpitched.Count > 0)
+        {
+            var timed = Search(log, events.Select(e => unpitched.Contains(e.Sample) ? e with { Key = WildKey } : e).ToList());
+            if (timed.Kind == LoopKind.Loops
+                && (found.Kind != LoopKind.Loops
+                    || Math.Abs(timed.LengthSeconds - found.LengthSeconds) <= 2 * TimingSlack * VoiceLog.TickSeconds
+                        && found.StartSeconds - timed.StartSeconds >= ClearlyEarlier * VoiceLog.TickSeconds
+                    || TagMiss(timed, tagSeconds) < Math.Min(TagMiss(found, tagSeconds) / 2, TagMiss(found, tagSeconds) - 1)))
+                found = timed;
+        }
         if (found.Kind != LoopKind.None) return WithPhrase(found, log);
         // Some drivers key a sound on at a random pitch every time (Battle Cars' engine noise),
         // so it never meets its twin and no pass repeats. Only if nothing was found: match those
@@ -90,7 +111,13 @@ public static class SpcLoopFinder
         return loop with { PhraseSeconds = phrase };
     }
 
+    /// <summary>How far the intro and two passes fall from the tagged length (seconds); infinite without a tag.</summary>
+    private static double TagMiss(LoopInfo loop, double tagSeconds) =>
+        tagSeconds > 0 ? Math.Abs(loop.StartSeconds + 2 * loop.LengthSeconds - tagSeconds) : double.PositiveInfinity;
+
     private const int WildKey = int.MinValue;
+    /// <summary>Under this pitch clarity a sample is noise: its rate isn't a note.</summary>
+    private const double UnpitchedClarity = 0.7;
     /// <summary>Whole passes that must repeat when some sounds are matched by timing alone.</summary>
     private const double LoosePasses = 1.2;
 

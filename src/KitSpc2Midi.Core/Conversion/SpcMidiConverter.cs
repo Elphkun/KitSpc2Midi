@@ -89,8 +89,9 @@ public sealed class SpcMidiConverter
                 var inst = instruments.GetValueOrDefault(vn.NoteSamples[i]);
                 if (inst is { IsDrum: true } && !_o.KeepDrumsInVoices)
                 {
-                    drumHits.Add(new DrumHit(n.Start, n.End, inst.DrumKey, n.PeakVolume));
-                    drumKeys.Add(inst.DrumKey);
+                    int key = inst.DrumKeyFor(n.Key);
+                    drumHits.Add(new DrumHit(n.Start, n.End, key, n.PeakVolume));
+                    drumKeys.Add(key);
                 }
                 else { tonal.Add(n); tonalSamples.Add(vn.NoteSamples[i]); }
             }

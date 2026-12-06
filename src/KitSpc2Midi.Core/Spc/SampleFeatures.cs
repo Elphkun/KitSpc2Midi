@@ -43,6 +43,19 @@ public sealed class SampleFeatures
     public double PreLoopPeriods { get; init; }
     /// <summary>Share of its longer notes (0.3 s or more) whose pitch wavers by more than 10 cents: vibrato.</summary>
     public double Vibrato { get; init; }
+    /// <summary>
+    /// How far (semitones) a one-shot's pitch moves from its first half to its second; null when
+    /// it doesn't glide steadily (or loops). A struck drum head drops as it dies away (Donkey
+    /// Kong Country's congas fall almost two semitones); a string or a piano holds its pitch.
+    /// </summary>
+    public double? PitchGlide { get; init; }
+    /// <summary>The keys the song plays it at, lowest first (pitched samples).</summary>
+    public IReadOnlyList<int> Keys { get; init; } = Array.Empty<int>();
+
+    /// <summary>Pitch drop (semitones) over a one-shot that makes it a drum, however clear its pitch.</summary>
+    public const double DrumGlide = -1.5;
+    /// <summary>A drum tuned to a pitch: a one-shot whose pitch drops as it dies away.</summary>
+    public bool TunedDrum => !Loops && PitchGlide is <= DrumGlide;
 
     public static Dictionary<int, SampleFeatures> Measure(VoiceLog log, IReadOnlyDictionary<int, double?> baseKeys)
     {
@@ -61,6 +74,11 @@ public sealed class SampleFeatures
 
             double period = key is double bk ? 32000 / (440 * Math.Pow(2, (bk - 69) / 12)) : 0;
             var held = shapes.Where(n => n.Held != null).Select(n => n.Held!.Value).ToList();
+            double? glide = null;
+            if (pitched && !s.Loops
+                && PitchDetector.DetectStretch(s, 0, s.Pcm.Length / 2, key!.Value) is double first
+                && PitchDetector.DetectStretch(s, s.Pcm.Length / 2, s.Pcm.Length, key.Value) is double second)
+                glide = second - first;
             result[s.Index] = new SampleFeatures
             {
                 Index = s.Index,
@@ -80,6 +98,8 @@ public sealed class SampleFeatures
                 PreLoopPeriods = pitched && period > 0 ? (s.Loops ? s.LoopStart : s.Pcm.Length) / period : 0,
                 Vibrato = shapes.Count(n => n.Vibrato != null) is int longNotes and > 0
                     ? (double)shapes.Count(n => n.Vibrato == true) / longNotes : 0,
+                PitchGlide = glide,
+                Keys = pitched ? shapes.Select(n => (int)Math.Round(key!.Value + n.Semitones)).Distinct().OrderBy(k => k).ToList() : Array.Empty<int>(),
             };
         }
         return result;

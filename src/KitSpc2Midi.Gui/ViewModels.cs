@@ -703,7 +703,9 @@ public sealed class MainViewModel : Observable
         if (p == null) return false;
         if (p.IsDrums) return part == voice;
         var v = a.Song.Notes.Tonal.FirstOrDefault(t => t.Name == voice);
-        var lead = a.Song.Notes.Tonal.FirstOrDefault(t => t.MidiChannel == p.MidiChannel);
+        // A part the arranger split from a voice sits on a channel of its own; its voice says whose it is.
+        int channel = p.Voice >= 0 ? p.Voice : p.MidiChannel;
+        var lead = a.Song.Notes.Tonal.FirstOrDefault(t => t.MidiChannel == channel);
         if (v == null || lead == null) return false;
         if (v == lead) return true;
         return a.Arrangement.Merged.Select(m => m.Replace(" as chords", "").Split(", "))
@@ -714,7 +716,7 @@ public sealed class MainViewModel : Observable
     {
         var p = a.Sheet.Parts.First(x => x.Name == part);
         var v = p.IsDrums ? Voices.FirstOrDefault(r => r.Name == part)
-            : Voices.FirstOrDefault(r => a.Song.Notes.Tonal.Any(t => t.Name == r.Name && t.MidiChannel == p.MidiChannel));
+            : Voices.FirstOrDefault(r => a.Song.Notes.Tonal.Any(t => t.Name == r.Name && t.MidiChannel == (p.Voice >= 0 ? p.Voice : p.MidiChannel)));
         return v?.Color ?? Palette[^1];
     }
 

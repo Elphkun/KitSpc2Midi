@@ -475,4 +475,47 @@ public class LibraryTests
         // The strings open the loop with the tune: the melody has it, the strings part doesn't.
         Assert.Contains(melody.Notes, n => n.Start == start);
     }
+
+    [Fact]
+    public void DkIslandSwingPlaysItsCongasOnTheDrumsAndKeepsItsPartsInRange()
+    {
+        // Donkey Kong Country, "DK Island Swing": a conga drum plays through most of the song at
+        // ten pitches. Its pitch is clear but drops almost two semitones as it dies away, the
+        // way a struck drum head does, and it goes on the drums, spread over the toms by pitch
+        // (it was read as a bass, 1,500 notes under the bass staff). One voice plays the bass
+        // line in the swing and the clarinet in the jungle: the bass gets a part of its own.
+        if (AnalyzeTrack("dkc.rsn", "dkc-03") is not { } a) return;
+        var conga = a.Song.Instruments[0x06];
+        Assert.True(conga.IsDrum);
+        Assert.True(a.Song.Features[0x06].TunedDrum);
+        Assert.True(conga.DrumKeysByPitch!.Values.Distinct().Count() >= 4);
+        // The basses stay tonal: a struck bass holds its pitch.
+        Assert.False(a.Song.Instruments[0x07].IsDrum);
+        Assert.False(a.Song.Instruments[0x26].IsDrum);
+        var q = a.Sheet;
+        var drums = q.Parts.Single(p => p.IsDrums);
+        Assert.Contains(drums.Notes, n => n.Keys.Contains(41));
+        Assert.Contains(drums.Notes, n => n.Keys.Contains(50));
+        // Every tonal part sits where its staff can show it: a part that goes under the bass
+        // clef's ledger lines (C2) is a bass that reads an octave up, not a treble instrument.
+        foreach (var p in q.Parts.Where(p => !p.IsDrums))
+        {
+            var keys = p.Notes.SelectMany(n => n.Keys).OrderBy(k => k).ToList();
+            if (keys[0] >= 36) continue;
+            Assert.Equal(StaffMode.Bass8vb, MusicXmlWriter.ResolveStaff(p));
+            Assert.True(keys[^1] <= 62, $"{p.Name} spans {keys[0]}..{keys[^1]}");
+        }
+        // The tempo: the swing at 103, the jungle at 150; no fast bar in the drum intro.
+        Assert.InRange(q.Grid.Sections[0].UnitSeconds * q.Grid.UnitsPerQuarter, 60 / 105.0, 60 / 101.0);
+        Assert.Contains(q.Grid.Sections, s => Math.Abs(60 / (s.UnitSeconds * q.Grid.UnitsPerQuarter) - 150) < 1);
+        Assert.DoesNotContain(q.Grid.Sections, s => 60 / (s.UnitSeconds * q.Grid.UnitsPerQuarter) > 160);
+        // It loops: the pedal hi-hat is keyed on at another pitch in the second pass, so the
+        // drums with no pitch of their own are matched by timing. The intro and two passes fill
+        // the tag, and the score stops at the repeat sign instead of writing the pass out again.
+        Assert.Equal(LoopKind.Loops, a.Loop.Kind);
+        Assert.InRange(a.Loop.StartSeconds + 2 * a.Loop.LengthSeconds, a.File.PlaySeconds - 1.5, a.File.PlaySeconds + 1.5);
+        int end = Assert.IsType<int>(q.RepeatEndUnit);
+        Assert.True(q.SecondsAt(end) < a.File.PlaySeconds * 0.6);
+        Assert.All(q.Parts, p => Assert.All(p.Notes, n => Assert.True(n.Start < end)));
+    }
 }

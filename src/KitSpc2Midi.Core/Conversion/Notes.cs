@@ -26,7 +26,11 @@ public readonly record struct DrumHit(double Start, double End, int Key, int Vel
 /// <summary>What one channel produced, for summaries and later processing.</summary>
 public sealed record ChannelResult(string Name, int NoteCount);
 
-public sealed record TonalChannel(string Name, int MidiChannel, int Program, List<ExtractedNote> Notes);
+public sealed record TonalChannel(string Name, int MidiChannel, int Program, List<ExtractedNote> Notes)
+{
+    /// <summary>The sound chip voice that plays it (its MIDI channel, unless the arranger split the voice).</summary>
+    public int Voice { get; init; } = MidiChannel;
+}
 public sealed record DrumChannel(string Name, List<DrumHit> Hits, int DistinctSounds);
 
 /// <summary>All the notes found in a song, channel by channel.</summary>
