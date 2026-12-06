@@ -562,6 +562,26 @@ public class LibraryTests
     }
 
     [Fact]
+    public void DrumsOffTheTunesGridDontHalveTheChocoboTheme()
+    {
+        // Final Fantasy IV's "Chocobo ~ Chocobo": a shuffle at about 145 BPM, its kick on the
+        // triplets. Once the kick played on the drums its hits tipped the step scan to a step
+        // twice as long, 72 BPM straight, fitting worse (96 %). The pitched parts' own grid fits
+        // every note and hit: it is the tempo. Chun-Li's theme in Super Street Fighter II the
+        // same way: 4/4 at 94 in triplets, not 3/4 at 141.
+        if (AnalyzeTrack("ff4.rsn", "ff4-11") is { } chocobo)
+        {
+            Assert.InRange(chocobo.Sheet.Grid.BeatBpm, 140, 150);
+            Assert.True(chocobo.Sheet.Grid.Fit >= 0.99, $"fit {chocobo.Sheet.Grid.Fit:P1}");
+        }
+        if (AnalyzeTrack("ssf2.rsn", "ssf2-37") is { } chun)
+        {
+            Assert.InRange(chun.Sheet.Grid.BeatBpm, 90, 97);
+            Assert.Equal(4, chun.Sheet.Grid.BeatsPerBar);
+        }
+    }
+
+    [Fact]
     public void ALoopOfThreeRoughCyclesSoundsItsFullPeriod()
     {
         // Ryuuko no Ken 2's bass on "The Farm" and "Mac's Cafe" loops 1,168 samples. That repeat

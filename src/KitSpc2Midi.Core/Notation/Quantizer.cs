@@ -140,6 +140,8 @@ public static class Quantizer
     public static double AutoTolerance(BeatGrid g, double looseBelowFit = LooseFit) =>
         g.Fit < looseBelowFit && !g.HasTempoChanges ? LooseTolerance : 0;
 
+    /// <summary>How much better the pitched parts' own grid must fit to replace one the drums swayed.</summary>
+    public const double TuneGridGain = 0.01;
     /// <summary>How much better half the step (with triplets) must fit to replace the detected step.</summary>
     public const double HalfStepGain = 0.05;
     /// <summary>How much worse swing may fit than triplets and still be chosen (it is easier to read).</summary>
@@ -153,46 +155,74 @@ public static class Quantizer
         var tonal = song.Tonal.Select(ch => options.Trills ? ch with { Notes = CollapseTrills(ch.Notes, trills) } : ch).ToList();
 
         var onsets = CollectOnsets(tonal, song.Drums);
-        var grid = BeatGrid.Detect(onsets, song.FrameRate,
-            options.UnitFrames, options.UnitsPerQuarter, null, options.BarPhase);
-        grid = grid.SnapTempoChangesToBars();
-        var detected = grid;
-        if (options.Slips) grid = grid.WithSlips(onsets);
         // Triplets are per quarter-note beat, so a forced meter must be whole quarters.
         bool quarterMeter = options.BeatsPerBar == null || options.BeatsPerBar.Value * 4 % options.BeatType == 0;
+        var detected = BeatGrid.Detect(onsets, song.FrameRate,
+            options.UnitFrames, options.UnitsPerQuarter, null, options.BarPhase).SnapTempoChangesToBars();
+        var (grid, plain) = Refine(detected);
 
-        // A step that's really two (straight sixteenths plus triplets, swung notes or slips
-        // between them) can look like one coarse step with notes off it, so half the step is
-        // tried too; it has to fit clearly better.
-        BeatGrid? half = null;
-        if (options.UnitFrames == null && options.UnitsPerQuarter == null && !grid.HasTempoChanges && grid.Fit < 0.9
-            && detected.UnitFrames / 2 >= 2.5)
+        // The step scan takes the coarsest step that fits nearly as well as the best, so a few
+        // heavy drum hits off the tune's grid can tip it to another reading (Final Fantasy IV's
+        // song 11: its kick, on the triplets, turned 145 BPM in triplets into 72 straight). The
+        // pitched parts' own step, worked out the same way, wins when it fits all the notes and
+        // drums clearly better.
+        if (options.UnitFrames == null && options.UnitsPerQuarter == null && song.Drums.Any(d => d.Hits.Count > 0))
         {
-            half = BeatGrid.Detect(onsets, song.FrameRate, detected.UnitFrames / 2, null, null, options.BarPhase).WithAlternatives(grid.Alternatives);
-            if (options.Slips)
+            var tonalOnsets = CollectOnsets(tonal, new List<DrumChannel>());
+            if (tonalOnsets.Count > 0)
             {
-                var slipped = half.WithSlips(onsets);
-                if (slipped.HasSlips && slipped.Fit >= grid.Fit + HalfStepGain) { grid = slipped; half = null; }
-                else half = slipped;
+                var fromTune = BeatGrid.Detect(tonalOnsets, song.FrameRate, null, null, null, options.BarPhase).SnapTempoChangesToBars();
+                if (Math.Abs(fromTune.UnitSeconds / detected.UnitSeconds - 1) > 0.01)
+                {
+                    // Scored on every onset, as the grid was.
+                    fromTune = fromTune.With(fit: BeatGrid.GridFit(onsets, fromTune));
+                    var (g2, p2) = Refine(fromTune);
+                    if (BeatGrid.GridFit(onsets, g2) >= BeatGrid.GridFit(onsets, grid) + TuneGridGain) (grid, plain, detected) = (g2, p2, fromTune);
+                }
             }
         }
-        var plain = grid;
-        if ((options.Triplets && quarterMeter) || options.Swing)
+
+        // Slips, a half step, triplets and swing on top of a detected step. Returns the grid and
+        // the straight grid under its triplets or swing.
+        (BeatGrid Grid, BeatGrid Plain) Refine(BeatGrid detected)
         {
-            BeatGrid Best(Func<BeatGrid, BeatGrid> refine, Func<BeatGrid, bool> took)
+            var grid = detected;
+            if (options.Slips) grid = grid.WithSlips(onsets);
+
+            // A step that's really two (straight sixteenths plus triplets, swung notes or slips
+            // between them) can look like one coarse step with notes off it, so half the step is
+            // tried too; it has to fit clearly better.
+            BeatGrid? half = null;
+            if (options.UnitFrames == null && options.UnitsPerQuarter == null && !grid.HasTempoChanges && grid.Fit < 0.9
+                && detected.UnitFrames / 2 >= 2.5)
             {
-                var g = refine(grid);
-                if (half != null)
+                half = BeatGrid.Detect(onsets, song.FrameRate, detected.UnitFrames / 2, null, null, options.BarPhase).WithAlternatives(grid.Alternatives);
+                if (options.Slips)
                 {
-                    var h = refine(half);
-                    if (took(h) && h.Fit >= g.Fit + HalfStepGain) g = h;
+                    var slipped = half.WithSlips(onsets);
+                    if (slipped.HasSlips && slipped.Fit >= grid.Fit + HalfStepGain) { grid = slipped; half = null; }
+                    else half = slipped;
                 }
-                return g;
             }
-            var triplets = options.Triplets && quarterMeter ? Best(g => g.WithTriplets(onsets), g => g.HasTriplets) : grid;
-            var swing = options.Swing ? Best(g => g.WithSwing(onsets), g => g.HasSwing) : grid;
-            // Swing reads more easily than a page of triplets, so it wins unless triplets fit clearly better.
-            grid = swing.HasSwing && swing.Fit >= triplets.Fit - SwingPreference ? swing : triplets;
+            var plain = grid;
+            if ((options.Triplets && quarterMeter) || options.Swing)
+            {
+                BeatGrid Best(Func<BeatGrid, BeatGrid> refine, Func<BeatGrid, bool> took)
+                {
+                    var g = refine(grid);
+                    if (half != null)
+                    {
+                        var h = refine(half);
+                        if (took(h) && h.Fit >= g.Fit + HalfStepGain) g = h;
+                    }
+                    return g;
+                }
+                var triplets = options.Triplets && quarterMeter ? Best(g => g.WithTriplets(onsets), g => g.HasTriplets) : grid;
+                var swing = options.Swing ? Best(g => g.WithSwing(onsets), g => g.HasSwing) : grid;
+                // Swing reads more easily than a page of triplets, so it wins unless triplets fit clearly better.
+                grid = swing.HasSwing && swing.Fit >= triplets.Fit - SwingPreference ? swing : triplets;
+            }
+            return (grid, plain);
         }
 
         List<QPart> Build(BeatGrid g, out int off)
