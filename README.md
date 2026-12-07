@@ -221,14 +221,6 @@ by the `KITSPC2MIDI_SONGS` environment variable, or in an `SPCs` folder in your 
 (subfolders included). They use `smt-17.spc` (Shin Megami Tensei, "Jakyou") and `dance-05.spc`
 (Tuff E Nuff, "Syoh"), and skip any that aren't found.
 
-### Making a release
-
-Push a tag named for the version, for example `v0.2.0`. The release workflow
-(`.github/workflows/release.yml`) runs the tests, builds Windows, macOS (Apple silicon and Intel)
-and Linux packages with the version from the tag, and puts them on a new GitHub release. A tag
-with a dash, like `v0.2.0-beta`, makes a pre-release. **Run workflow** on the Actions tab builds
-the same packages as downloads, without a release.
-
 ## Thanks
 
 - [snesmusic.org](https://snesmusic.org), whose SPC sets (thousands of songs across over
